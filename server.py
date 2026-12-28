@@ -1,0 +1,579 @@
+"""Bear Family Menu. Run one worker per data directory."""
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import smtplib
+import sqlite3
+import ssl
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import contextmanager, asynccontextmanager
+from datetime import datetime
+from decimal import Decimal
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+import storage
+from seed import seed
+
+ROOT = Path(__file__).resolve().parent
+PASSWORD = os.getenv("MENU_PASSWORD", "")
+ORIGIN = os.getenv("MENU_ORIGIN", "").rstrip("/")
+DEMO = os.getenv("MENU_DEMO") == "1" and not PASSWORD
+DATA = Path(os.getenv("MENU_DATA", ROOT / "data" / ("demo" if DEMO else "live"))).resolve()
+MAIL = all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO"))
+COOKIE = "menu_demo" if DEMO else "__Host-menu"
+limits = defaultdict(deque)
+limit_lock = threading.Lock()
+
+
+def check(ok, message, status=400):
+    if not ok:
+        raise HTTPException(status, message)
+
+
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+@contextmanager
+def db(write=False):
+    conn = sqlite3.connect(DATA / "menu.db", timeout=5)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield conn
+    finally:
+        conn.close()
+
+
+def init():
+    if not DEMO and (len(PASSWORD) < 12 or not ORIGIN.startswith("https://")):
+        raise RuntimeError(
+            "Set MENU_PASSWORD (12+ characters) and HTTPS MENU_ORIGIN, or MENU_DEMO=1 on localhost."
+        )
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (DATA / "pictures").mkdir(exist_ok=True)
+    with db(True) as c:
+        c.executescript(
+            """
+        CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE);
+        CREATE TABLE IF NOT EXISTS dishes(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS meals(id INTEGER PRIMARY KEY, token TEXT UNIQUE, title TEXT,
+          starts TEXT, guests INTEGER, opened INTEGER DEFAULT 1, plan TEXT, shopping TEXT DEFAULT '[]');
+        CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, meal INTEGER, proof TEXT,
+          name TEXT, note TEXT, items TEXT, updated INTEGER, UNIQUE(meal,proof));
+        CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER);
+        CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, order_id INTEGER,
+          status TEXT, attempts INTEGER DEFAULT 0, due INTEGER);
+        """
+        )
+        if c.execute("PRAGMA user_version").fetchone()[0] == 0:
+            seed(c)
+            if not DEMO:
+                c.execute("DELETE FROM meals")
+            c.execute("PRAGMA user_version=1")
+
+
+def deliver(row):
+    msg = EmailMessage()
+    msg["From"] = os.getenv("MAIL_FROM") or os.environ["SMTP_USER"]
+    msg["To"] = os.environ["MAIL_TO"]
+    msg["Subject"] = f"熊家小馆 · 收到点菜单 #{row['order_id']}"
+    lines = [row["title"], row["starts"].replace("T", " "), row["name"] or "匿名客人"]
+    for item in json.loads(row["items"]):
+        lines.append(item["name"] + "  " + "；".join(item["choices"]))
+    lines.append(row["note"])
+    msg.set_content("\n".join(lines))
+    with smtplib.SMTP_SSL(
+        os.environ["SMTP_HOST"],
+        int(os.getenv("SMTP_PORT", "465")),
+        context=ssl.create_default_context(),
+        timeout=12,
+    ) as smtp:
+        smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        smtp.send_message(msg)
+
+
+def mail_tick():
+    with db() as c:
+        row = c.execute(
+            """SELECT n.*,o.items,o.name,o.note,m.title,m.starts FROM notifications n
+            JOIN orders o ON n.order_id=o.id JOIN meals m ON o.meal=m.id
+            WHERE n.status='queued' AND n.due<=? ORDER BY n.id LIMIT 1""",
+            (time.time(),),
+        ).fetchone()
+    if row:
+        try:
+            deliver(row)
+            status = "sent"
+        except Exception:
+            status = "failed" if row["attempts"] >= 4 else "queued"
+        with db(True) as c:
+            c.execute(
+                "UPDATE notifications SET status=?,attempts=attempts+1,due=? WHERE id=?",
+                (status, time.time() + 30 * 3 ** row["attempts"], row["id"]),
+            )
+
+
+def worker(stop):
+    while not stop.wait(2):
+        try:
+            mail_tick()
+        except sqlite3.Error:
+            continue
+
+
+@asynccontextmanager
+async def lifespan(_):
+    init()
+    stop = threading.Event()
+    if MAIL:
+        threading.Thread(target=worker, args=(stop,), daemon=True).start()
+    yield
+    stop.set()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if DEMO and request.url.hostname not in ("localhost", "127.0.0.1", "testserver"):
+        return Response(status_code=403)
+    if request.method not in ("GET", "HEAD"):
+        origin = request.headers.get("origin")
+        allowed = (
+            (
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://127.0.0.1:8787",
+                "http://localhost:8787",
+                "http://testserver",
+            )
+            if DEMO
+            else (ORIGIN,)
+        )
+        if origin not in allowed or request.headers.get("x-menu") != "1":
+            return Response(status_code=403)
+        cap = storage.LIMIT if request.url.path.startswith("/api/admin/images/") else 65536
+        size = request.headers.get("content-length", "0")
+        if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > cap:
+            return Response(status_code=413)
+    resp = await call_next(request)
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    if request.url.path.startswith("/api"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def throttle(req, kind, count):
+    now = time.monotonic()
+    with limit_lock:
+        q = limits[(kind, req.client.host)]
+        while q and q[0] <= now - 60:
+            q.popleft()
+        check(len(q) < count, "操作太频繁，请稍后再试", 429)
+        q.append(now)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False)
+
+
+class Ingredient(Model):
+    name: str = Field(min_length=1, max_length=32)
+    amount: Optional[float] = Field(None, gt=0, le=100000)
+    unit: str = Field("", max_length=10)
+
+
+class Option(Model):
+    name: str = Field(min_length=1, max_length=20)
+    kind: Literal["one", "many", "text"]
+    values: list[str] = Field(default_factory=list, max_length=20)
+    required: bool = False
+
+
+class Named(Model):
+    name: str = Field(min_length=1, max_length=32)
+
+
+class Dish(Named):
+    category: int
+    intro: str = Field("", max_length=100)
+    memo: str = Field("", max_length=500)
+    art: int = Field(0, ge=0, le=12)
+    image: str = ""
+    active: bool = True
+    featured: bool = False
+    ingredients: list[Ingredient] = Field(default_factory=list, max_length=50)
+    options: list[Option] = Field(default_factory=list, max_length=10)
+
+
+class Meal(Model):
+    title: str = Field(min_length=1, max_length=36)
+    starts: str
+    guests: int = Field(ge=1, le=99)
+    opened: bool = True
+
+
+class Pick(Model):
+    id: int
+    answers: dict[str, list[str]] = {}
+
+
+class Order(Model):
+    proof: str = Field(pattern="^[a-f0-9]{64}$")
+    name: str = Field("", max_length=24)
+    note: str = Field("", max_length=300)
+    items: list[Pick] = Field(min_length=1, max_length=50)
+
+
+def by_id(c, table, ident):
+    row = c.execute(f"SELECT * FROM {table} WHERE id=?", (ident,)).fetchone()
+    check(row, "记录不存在", 404)
+    return row
+
+
+def menu(c, admin=False):
+    dishes = []
+    for row in c.execute("SELECT * FROM dishes ORDER BY id"):
+        dish = json.loads(row["data"])
+        if not admin:
+            if not dish["active"]:
+                continue
+            dish.pop("memo", None)
+        dishes.append(dict(**dish, id=row["id"], url=storage.url(dish["image"])))
+    return dict(
+        categories=[dict(x) for x in c.execute("SELECT * FROM categories ORDER BY id")],
+        dishes=dishes,
+    )
+
+
+def meal_by_token(c, token):
+    row = c.execute(
+        "SELECT * FROM meals WHERE token=? AND (token!='demo' OR ?)", (token, DEMO)
+    ).fetchone()
+    check(row, "邀请不存在，请向主人索取新链接", 404)
+    return row
+
+
+@app.get("/api/menu")
+def browse(token: str = ""):
+    with db() as c:
+        data = menu(c)
+        if not token and DEMO:
+            token = "demo"
+        if not token:
+            return dict(**data, meal=None, counts=[], total=0)
+        m = meal_by_token(c, token)
+        counts = {}
+        total = 0
+        for row in c.execute("SELECT items FROM orders WHERE meal=?", (m["id"],)):
+            total += 1
+            for d in json.loads(row["items"]):
+                counter = counts.setdefault(d["id"], dict(id=d["id"], name=d["name"], count=0))
+                counter["count"] += 1
+        return dict(
+            **data,
+            meal={k: m[k] for k in ("token", "title", "starts", "guests", "opened")},
+            counts=sorted(counts.values(), key=lambda x: -x["count"]),
+            total=total,
+        )
+
+
+def snapshot(dish, pick):
+    check(dish["active"], "有菜品已下架，请刷新菜单")
+    check(set(pick.answers) <= {opt["name"] for opt in dish["options"]}, "选项有变，请重新选菜")
+    choices = []
+    for opt in dish["options"]:
+        values = pick.answers.get(opt["name"], [])
+        check(not opt["required"] or values, "请选择" + opt["name"])
+        check(
+            len(set(values)) == len(values) and (opt["kind"] == "many" or len(values) <= 1),
+            "选项数量错误",
+        )
+        for v in values:
+            check(
+                0 < len(v) <= 120 and (opt["kind"] == "text" or v in opt["values"]),
+                "选项已更新，请重新选择",
+            )
+        if values:
+            choices.append(opt["name"] + "：" + "、".join(values))
+    return dict(id=pick.id, name=dish["name"], choices=choices, ingredients=dish["ingredients"])
+
+
+@app.post("/api/orders/{token}")
+def submit(token: str, order: Order, request: Request):
+    throttle(request, "order", 12)
+    check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
+    with db(True) as c:
+        meal = meal_by_token(c, token)
+        proof = digest(order.proof)
+        past = c.execute(
+            "SELECT * FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
+        ).fetchone()
+        if past:
+            return dict(id=past["id"], duplicate=True)
+        check(meal["opened"], "这顿饭已经截止点菜", 409)
+        items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
+        ident = c.execute(
+            "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
+            (meal["id"], proof, order.name, order.note, json.dumps(items), int(time.time())),
+        ).lastrowid
+        c.execute(
+            "INSERT INTO notifications(order_id,status,due) VALUES (?,?,0)",
+            (ident, "queued" if MAIL else "off"),
+        )
+    return dict(id=ident, duplicate=False)
+
+
+def logged_in(request):
+    with db() as c:
+        return bool(
+            c.execute(
+                "SELECT 1 FROM sessions WHERE hash=? AND expires>?",
+                (digest(request.cookies.get(COOKIE, "")), time.time()),
+            ).fetchone()
+        )
+
+
+def admin(request: Request):
+    check(logged_in(request), "请登录管理后台", 401)
+
+
+@app.get("/api/session")
+def session(request: Request):
+    return dict(admin=logged_in(request), demo=DEMO)
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=256)
+
+
+@app.post("/api/login")
+def login(data: Login, request: Request, response: Response):
+    throttle(request, "login", 8)
+    check(DEMO or hmac.compare_digest(data.password.encode(), PASSWORD.encode()), "密码错误", 401)
+    sid = secrets.token_hex(32)
+    with db(True) as c:
+        c.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+        c.execute("INSERT INTO sessions VALUES (?,?)", (digest(sid), time.time() + 86400))
+    response.set_cookie(
+        COOKIE, sid, max_age=86400, secure=not DEMO, httponly=True, samesite="strict"
+    )
+    return {"ok": True}
+
+
+manage = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
+
+
+@manage.post("/logout")
+def logout(request: Request, response: Response):
+    with db(True) as c:
+        c.execute("DELETE FROM sessions WHERE hash=?", (digest(request.cookies.get(COOKIE, "")),))
+    response.delete_cookie(COOKIE, secure=not DEMO, httponly=True, samesite="strict")
+    return {"ok": True}
+
+
+@manage.get("/data")
+def dashboard():
+    with db() as c:
+        meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY starts DESC")]
+        for m in meals:
+            m["plan"] = json.loads(m["plan"] or "[]")
+            m["shopping"] = json.loads(m["shopping"])
+            rows = c.execute(
+                """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
+                JOIN notifications n ON o.id=n.order_id WHERE o.meal=? ORDER BY o.id DESC""",
+                (m["id"],),
+            )
+            m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
+        return dict(**menu(c, True), meals=meals, mail=MAIL, tos=bool(storage.client))
+
+
+@manage.get("/export")
+def export():
+    data = dashboard()
+    for d in data["dishes"]:
+        d.pop("url")
+    for m in data["meals"]:
+        m.pop("token")
+    return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="menu.json"'})
+
+
+@manage.post("/categories/{ident}")
+def save_category(ident: int, value: Named):
+    with db(True) as c:
+        check(
+            not c.execute(
+                "SELECT 1 FROM categories WHERE name=? AND id!=?", (value.name, ident)
+            ).fetchone(),
+            "分类已存在",
+        )
+        if ident:
+            by_id(c, "categories", ident)
+            c.execute("UPDATE categories SET name=? WHERE id=?", (value.name, ident))
+        else:
+            c.execute("INSERT INTO categories(name) VALUES (?)", (value.name,))
+    return {"ok": True}
+
+
+@manage.delete("/categories/{ident}")
+def delete_category(ident: int):
+    with db(True) as c:
+        check(
+            all(
+                json.loads(r[0])["category"] != ident for r in c.execute("SELECT data FROM dishes")
+            ),
+            "该分类中还有菜品，请先调整分类",
+        )
+        c.execute("DELETE FROM categories WHERE id=?", (ident,))
+    return {"ok": True}
+
+
+@manage.post("/dishes/{ident}")
+def save_dish(ident: int, value: Dish):
+    if value.image:
+        storage.path(value.image)
+    check(len({x.name for x in value.options}) == len(value.options), "选项名不能重复")
+    for opt in value.options:
+        check(
+            opt.kind == "text"
+            or (
+                opt.values
+                and all(0 < len(x) <= 32 for x in opt.values)
+                and len(set(opt.values)) == len(opt.values)
+            ),
+            "选项内容不能为空或重复",
+        )
+    with db(True) as c:
+        by_id(c, "categories", value.category)
+        if ident:
+            by_id(c, "dishes", ident)
+            c.execute("UPDATE dishes SET data=? WHERE id=?", (value.model_dump_json(), ident))
+        else:
+            c.execute("INSERT INTO dishes(data) VALUES (?)", (value.model_dump_json(),))
+    return {"ok": True}
+
+
+@manage.delete("/dishes/{ident}")
+def delete_dish(ident: int):
+    with db(True) as c:
+        c.execute("DELETE FROM dishes WHERE id=?", (ident,))
+    return {"ok": True}
+
+
+@manage.post("/meals/{ident}")
+def save_meal(ident: int, value: Meal):
+    try:
+        datetime.strptime(value.starts, "%Y-%m-%dT%H:%M")
+    except ValueError:
+        raise HTTPException(400, "请填写就餐时间")
+    with db(True) as c:
+        if ident:
+            by_id(c, "meals", ident)
+            c.execute(
+                "UPDATE meals SET title=?,starts=?,guests=?,opened=? WHERE id=?",
+                (value.title, value.starts, value.guests, value.opened, ident),
+            )
+        else:
+            ident = c.execute(
+                "INSERT INTO meals(title,starts,guests,opened,token) VALUES (?,?,?,?,?)",
+                (value.title, value.starts, value.guests, value.opened, secrets.token_urlsafe(24)),
+            ).lastrowid
+    return dict(id=ident)
+
+
+class Serving(Model):
+    id: int
+    servings: int = Field(gt=0, le=99)
+
+
+@manage.post("/plan/{ident}")
+def confirm(ident: int, plan: list[Serving]):
+    check(0 < len(plan) <= 100 and len({p.id for p in plan}) == len(plan), "请先选择菜品")
+    with db(True) as c:
+        m = by_id(c, "meals", ident)
+        available = {
+            d["id"]: d
+            for r in c.execute("SELECT items FROM orders WHERE meal=? ORDER BY id", (ident,))
+            for d in json.loads(r["items"])
+        }
+        for row in c.execute("SELECT * FROM dishes"):
+            available[row["id"]] = json.loads(row["data"])
+        for saved in json.loads(m["plan"] or "[]"):
+            available[saved["id"]] = saved
+        final, totals = [], defaultdict(Decimal)
+        for p in plan:
+            check(p.id in available, "菜品不存在，请刷新")
+            dish = available[p.id]
+            final.append(
+                dict(**p.model_dump(), name=dish["name"], ingredients=dish["ingredients"])
+            )
+            for item in dish["ingredients"]:
+                amount, unit = item["amount"], item["unit"]
+                if amount is not None and unit in ("千克", "kg", "公斤", "升", "L"):
+                    amount = Decimal(str(amount)) * 1000
+                    unit = "毫升" if unit in ("升", "L") else "克"
+                unit = {"g": "克", "ml": "毫升"}.get(unit, unit)
+                totals[(item["name"], unit, amount is None)] += (
+                    Decimal(str(amount or 0)) * p.servings
+                )
+        shopping = [
+            dict(name=n, unit=u, amount=None if unspecified else float(q), done=False)
+            for (n, u, unspecified), q in totals.items()
+        ]
+        c.execute(
+            "UPDATE meals SET opened=0,plan=?,shopping=? WHERE id=?",
+            (json.dumps(final), json.dumps(shopping), ident),
+        )
+    return dict(shopping=shopping)
+
+
+@manage.post("/shopping/{ident}/{index}")
+def toggle(ident: int, index: int):
+    with db(True) as c:
+        items = json.loads(by_id(c, "meals", ident)["shopping"])
+        check(0 <= index < len(items), "采购项不存在")
+        items[index]["done"] = not items[index]["done"]
+        c.execute("UPDATE meals SET shopping=? WHERE id=?", (json.dumps(items), ident))
+    return {"ok": True}
+
+
+@manage.post("/ticket")
+def sign():
+    return storage.ticket()
+
+
+@manage.post("/images/{name}")
+async def upload(name: str, request: Request):
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(storage.finish, name, DATA / "pictures", await request.body())
+
+
+app.include_router(manage)
+app.mount("/pictures", StaticFiles(directory=DATA / "pictures", check_dir=False))
+if (ROOT / "dist").is_dir():
+    app.mount("/assets", StaticFiles(directory=ROOT / "dist/assets"))
+
+
+@app.get("/")
+@app.get("/admin")
+@app.get("/i/{invite}")
+def page():
+    return FileResponse(ROOT / "dist/index.html")

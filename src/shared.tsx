@@ -1,0 +1,187 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+export type Option = {
+  name: string
+  kind: 'one' | 'many' | 'text'
+  required: boolean
+  values: string[]
+}
+export type Ingredient = {
+  name: string
+  amount: number | null
+  unit: string
+  done?: boolean
+}
+export type Dish = {
+  id: number
+  name: string
+  intro: string
+  category: number
+  art: number
+  image: string
+  url: string
+  ingredients: Ingredient[]
+  options: Option[]
+  memo?: string
+  active: boolean
+  featured: boolean
+}
+export type Meal = {
+  id: number
+  title: string
+  starts: string
+  guests: number
+  token: string
+  opened: boolean
+}
+export type Catalog = {
+  categories: { id: number; name: string }[]
+  dishes: Dish[]
+}
+export type GuestData = Catalog & {
+  meal: Meal | null
+  counts: { id: number; count: number; name: string }[]
+  total: number
+}
+export type Item = { id: number; name: string; choices: string[] }
+export type Receipt = {
+  id: number
+  name: string
+  items: Item[]
+  note: string
+  updated: number
+  status?: string
+  meal?: string
+}
+export type Party = Meal & {
+  orders: Receipt[]
+  shopping: Ingredient[]
+  plan: { id: number; name: string; servings: number }[]
+}
+export type Dashboard = Catalog & {
+  meals: Party[]
+  mail: boolean
+  tos: boolean
+}
+export type Message = (s: string) => void
+export async function api<T>(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? 'GET' : 'POST',
+): Promise<T> {
+  const file = body instanceof Blob
+  const r = await fetch('/api/' + path, {
+    method,
+    headers: {
+      'X-Menu': '1',
+      ...(file ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: file ? body : JSON.stringify(body),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok)
+    throw Error(
+      typeof data.detail === 'string'
+        ? data.detail
+        : r.status === 422
+          ? '有内容未填或过长，请检查'
+          : r.status === 413
+            ? '内容太大，请精简后重试'
+            : '操作失败，请稍后重试',
+    )
+  return data
+}
+export function when(s: string) {
+  const d = new Date(s)
+  return `${d.getMonth() + 1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]} ${s.slice(11, 16)}`
+}
+export function Sheet({
+  title,
+  children,
+  close,
+}: {
+  title: string
+  children: ReactNode
+  close: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    document.body.style.overflow = 'hidden'
+    return () => {
+      el.close()
+      document.body.style.overflow = ''
+    }
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      onCancel={close}
+      aria-label={title}
+      onClick={(e) => {
+        if (e.target === ref.current) close()
+      }}
+    >
+      <section className="sheet">
+        <header className="line">
+          <h2>{title}</h2>
+          <button
+            type="button"
+            className="icon"
+            aria-label="关闭"
+            onClick={close}
+          >
+            <X />
+          </button>
+        </header>
+        {children}
+      </section>
+    </dialog>
+  )
+}
+export function OrderView({ r }: { r: Receipt }) {
+  return (
+    <article className="panel order">
+      <header className="line">
+        <b>
+          {r.meal || r.name || '匿名客人'} · #{r.id}
+        </b>
+        <small>
+          {new Date(r.updated * 1000).toLocaleString('zh-CN', {
+            hour12: false,
+          })}
+        </small>
+      </header>
+      {r.items.map((i) => (
+        <p key={i.id}>
+          <strong>{i.name}</strong> <small>{i.choices.join(' · ')}</small>
+        </p>
+      ))}
+      {r.note && <p>留言 · {r.note}</p>}
+      {r.status && (
+        <small>
+          邮件 ·{' '}
+          {
+            (
+              {
+                off: '尚未配置',
+                sent: '已发送',
+                queued: '等待发送',
+                failed: '发送失败',
+              } as Record<string, string>
+            )[r.status]
+          }
+        </small>
+      )}
+    </article>
+  )
+}
+export async function copy(text: string, say: Message) {
+  try {
+    await navigator.clipboard.writeText(text)
+    say('已复制')
+  } catch {
+    window.prompt('请长按复制', text)
+  }
+}
