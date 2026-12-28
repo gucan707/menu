@@ -23,6 +23,7 @@ export type Ingredient = {
   amount: number | null
   unit: string
   done?: boolean
+  bought?: number
 }
 export type Dish = {
   id: number
@@ -56,7 +57,12 @@ export type GuestData = Catalog & {
   counts: { id: number; count: number; name: string }[]
   total: number
 }
-export type Item = { id: number; name: string; choices: string[] }
+export type Item = {
+  id: number
+  name: string
+  choices: string[]
+  selections?: Omit<Option, 'required'>[]
+}
 export type Receipt = {
   id: number
   name: string
@@ -66,10 +72,16 @@ export type Receipt = {
   status?: string
   meal?: string
 }
+export type Serving = Preparation & { id: number; variants?: Preparation[] }
+export type Preparation = {
+  servings: number
+  answers?: Record<string, string[]>
+  note?: string
+}
 export type Party = Meal & {
   orders: Receipt[]
   shopping: Ingredient[]
-  plan: { id: number; name: string; servings: number }[]
+  plan: (Serving & { name: string; ingredients?: Ingredient[] })[]
 }
 export type Dashboard = Catalog & {
   ingredients: PantryItem[]
@@ -110,16 +122,33 @@ export function when(s: string) {
   const d = new Date(s)
   return `${d.getMonth() + 1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]} ${s.slice(11, 16)}`
 }
+export function useUnsavedChanges(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [dirty])
+}
 export function Sheet({
   title,
   children,
+  dirty = false,
   close,
 }: {
   title: string
   children: ReactNode
+  dirty?: boolean
   close: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  function dismiss() {
+    if (!dirty || confirm('还有修改未保存，确定放弃修改吗？')) close()
+  }
+  useUnsavedChanges(dirty)
   useEffect(() => {
     const el = ref.current!
     el.showModal()
@@ -132,10 +161,13 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        dismiss()
+      }}
       aria-label={title}
       onClick={(e) => {
-        if (e.target === ref.current) close()
+        if (e.target === ref.current) dismiss()
       }}
     >
       <section className="sheet">
@@ -145,7 +177,7 @@ export function Sheet({
             type="button"
             className="icon"
             aria-label="关闭"
-            onClick={close}
+            onClick={dismiss}
           >
             <X />
           </button>

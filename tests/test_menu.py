@@ -113,6 +113,114 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(m["orders"][0]["items"][0]["name"], "糖醋排骨")
         self.assertEqual(m["plan"][0]["name"], "糖醋排骨")
 
+    def test_chef_plan_is_private_and_preserves_original_orders(self):
+        self.login()
+        self.order("1", items=[{"id": 1}, {"id": 11}], note="花生过敏")
+        self.order("2", items=[{"id": 1}], name="小雨")
+        before = self.data()["meals"][0]
+        path = "/api/admin/plan/1?latest_order=" + str(before["orders"][0]["id"])
+        first = [{"id": 1, "servings": 1}, {"id": 11, "servings": 1}]
+        self.assertEqual(self.c.post(path, json=first).status_code, 200)
+        changed = [
+            {"id": 1, "servings": 2, "note": "单独装盘"},
+            {"id": 4, "servings": 1, "answers": {"辣度": ["微辣"]}},
+        ]
+        self.assertEqual(self.c.post(path, json=changed).status_code, 200)
+        meal = self.data()["meals"][0]
+        self.assertEqual(meal["orders"], before["orders"])
+        self.assertEqual([d["id"] for d in meal["plan"]], [1, 4])
+        self.assertEqual(meal["plan"][0]["note"], "单独装盘")
+        self.assertEqual(meal["plan"][1]["answers"], changed[1]["answers"])
+        self.assertEqual(self.c.get("/api/admin/export").json()["meals"][0]["plan"], meal["plan"])
+        public = self.c.get("/api/menu")
+        self.assertNotIn("单独装盘", public.text)
+        self.assertNotIn("花生过敏", public.text)
+        self.assertEqual(public.json()["total"], 2)
+        self.assertEqual({d["id"]: d["count"] for d in public.json()["counts"]}, {1: 2, 11: 1})
+        changed[0]["note"] = "a" * 301
+        self.assertEqual(self.c.post(path, json=changed).status_code, 422)
+        self.assertEqual(self.data()["meals"][0]["plan"], meal["plan"])
+
+    def test_split_preparations_preserve_guest_selections_and_total_servings(self):
+        self.login()
+        for proof, heat in [("1", "微辣"), ("2", "特辣")]:
+            item = {"id": 4, "answers": {"辣度": [heat], "忌口": ["不要葱"], "备注": ["嫩点、少油"]}}
+            self.assertEqual(self.order(proof, items=[item], note="花生过敏").status_code, 200)
+        original = self.data()["meals"][0]["orders"]
+        options = original[0]["items"][0]["selections"]
+        self.assertIn(dict(name="辣度", kind="one", values=["特辣"]), options)
+        self.assertIn(dict(name="备注", kind="text", values=["嫩点、少油"]), options)
+        variants = [
+            dict(servings=1, answers={"辣度": ["微辣"], "忌口": ["不要葱"]}, note="小碗"),
+            dict(servings=2, answers={"辣度": ["特辣"]}, note="大盘"),
+        ]
+        path = "/api/admin/plan/1"
+        result = self.c.post(path, json=[dict(id=4, servings=3, variants=variants)])
+        self.assertEqual(result.status_code, 200)
+        amounts = {r["name"]: r["amount"] for r in result.json()["shopping"]}
+        self.assertEqual(amounts["嫩豆腐"], 1200)
+        meal = self.data()["meals"][0]
+        self.assertEqual(meal["orders"], original)
+        self.assertEqual(meal["plan"][0]["variants"], variants)
+        self.assertEqual(meal["plan"], self.c.get("/api/admin/export").json()["meals"][0]["plan"])
+        public = self.c.get("/api/menu")
+        for content in ("花生过敏", "嫩点、少油", "小碗", "variants", "selections"):
+            self.assertNotIn(content, public.text)
+        self.assertEqual(public.json()["counts"][0]["count"], 2)
+        self.c.post("/api/admin/shopping/1/0", json={})
+        variants[0]["servings"] = 2
+        result = self.c.post(path, json=[dict(id=4, servings=4, variants=variants)])
+        self.assertEqual(result.json()["shopping"][0]["bought"], 1200)
+        result = self.c.post(path, json=[dict(id=4, servings=1, note="合做一份")])
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn("variants", self.data()["meals"][0]["plan"][0])
+
+    def test_reject_bad_splits_without_changing_meal(self):
+        self.login()
+        original = self.data()["meals"][0]
+        for invalid in [
+            dict(servings=1, variants=[dict(servings=1), dict(servings=1)]),
+            dict(servings=2, variants=[dict(servings=2)]),
+            dict(servings=2, note="重复", variants=[dict(servings=1), dict(servings=1)]),
+            dict(servings=2, variants=[dict(servings=0), dict(servings=2)]),
+            dict(servings=2, variants=[dict(servings=1, note="a" * 301), dict(servings=1)]),
+            dict(servings=2, variants=[dict(servings=1, answers={"备注": ["a"*121]}), dict(servings=1)]),
+        ]:
+            res = self.c.post("/api/admin/plan/1", json=[dict(id=4, **invalid)])
+            self.assertIn(res.status_code, (400, 422))
+        self.assertEqual(original, self.data()["meals"][0])
+
+    def test_shopping_progress_and_supplement(self):
+        self.login()
+        def plan(n):
+            return self.c.post("/api/admin/plan/1", json=[{"id":1, "servings":n}]).json()["shopping"]
+
+        rows = plan(1)
+        index = next(i for i,r in enumerate(rows) if r["name"] == "排骨")
+        toggle = "/api/admin/shopping/1/" + str(index)
+        self.c.post(toggle, json={})
+        self.assertTrue(plan(1)[index]["done"])
+        self.assertFalse(plan(2)[index]["done"])
+        self.assertEqual(plan(3)[index]["bought"], 500)
+        self.c.post(toggle, json={})
+        self.assertTrue(plan(2)[index]["done"])
+        self.c.post(toggle, json={})
+        self.assertFalse(plan(2)[index]["done"])
+        self.assertIs(self.c.get("/api/menu").json()["meal"]["opened"], False)
+
+    def test_availability_and_late_order(self):
+        self.login()
+        d = self.data()["dishes"][0]
+        url = "/api/admin/availability/" + str(d["id"])
+        self.assertTrue(self.c.post(url, json={"active":False}).is_success)
+        self.assertNotIn(d["id"], [x["id"] for x in self.c.get("/api/menu").json()["dishes"]])
+        self.c.post(url, json={"active":True})
+        self.assertEqual(d, self.data()["dishes"][0])
+        self.order("1",items=[{"id":1}])
+        result = self.c.post("/api/admin/plan/1?latest_order=0", json=[{"id":1,"servings":1}])
+        self.assertEqual(result.status_code,409)
+        self.assertIs(self.c.get("/api/menu").json()["meal"]["opened"], True)
+
     def test_private_invite_and_category(self):
         self.login()
         r = self.c.post(

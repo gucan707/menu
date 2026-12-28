@@ -97,6 +97,9 @@ def init():
         if c.execute("PRAGMA user_version").fetchone()[0] == 2:
             quotes.migrate(c)
             c.execute("PRAGMA user_version=3")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 3:
+            quotes.retire_old_default(c)
+            c.execute("PRAGMA user_version=4")
 
 
 def deliver(row):
@@ -308,7 +311,7 @@ def browse(token: str = ""):
         return dict(
             **data,
             quotes=active_quotes,
-            meal={k: m[k] for k in ("token", "title", "starts", "guests", "opened")},
+            meal=dict(token=m["token"], title=m["title"], starts=m["starts"], guests=m["guests"], opened=bool(m["opened"])),
             counts=sorted(counts.values(), key=lambda x: -x["count"]),
             total=total,
         )
@@ -317,7 +320,7 @@ def browse(token: str = ""):
 def snapshot(dish, pick):
     check(dish["active"], "有菜品已下架，请刷新菜单")
     check(set(pick.answers) <= {opt["name"] for opt in dish["options"]}, "选项有变，请重新选菜")
-    choices = []
+    choices, selections = [], []
     for opt in dish["options"]:
         values = pick.answers.get(opt["name"], [])
         check(not opt["required"] or values, "请选择" + opt["name"])
@@ -332,7 +335,9 @@ def snapshot(dish, pick):
             )
         if values:
             choices.append(opt["name"] + "：" + "、".join(values))
-    return dict(id=pick.id, name=dish["name"], choices=choices, ingredients=dish["ingredients"])
+            selections.append(dict(name=opt["name"], kind=opt["kind"], values=values))
+    return dict(id=pick.id, name=dish["name"], choices=choices, selections=selections,
+                ingredients=dish["ingredients"])
 
 
 @app.post("/api/orders/{token}")
@@ -418,6 +423,7 @@ def business_data(c, live=False):
     catalog = menu(c, True, urls=live)
     meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY starts DESC")]
     for m in meals:
+        m["opened"] = bool(m["opened"])
         if not live:
             m.pop("token")
         m["plan"] = json.loads(m["plan"] or "[]")
@@ -544,6 +550,19 @@ def save_dish(ident: int, value: Dish):
     return {"ok": True}
 
 
+class Availability(Model):
+    active: bool
+
+
+@manage.post("/availability/{ident}")
+def set_availability(ident: int, value: Availability):
+    with db(True) as c:
+        dish = json.loads(by_id(c, "dishes", ident)["data"])
+        dish["active"] = value.active
+        c.execute("UPDATE dishes SET data=? WHERE id=?", (json.dumps(dish), ident))
+    return {"ok": True}
+
+
 @manage.delete("/dishes/{ident}")
 def delete_dish(ident: int):
     with db(True) as c:
@@ -572,16 +591,38 @@ def save_meal(ident: int, value: Meal):
     return dict(id=ident)
 
 
-class Serving(Model):
+class Preparation(Model):
+    servings: int = Field(gt=0, le=99, strict=True)
+    answers: dict[str, list[str]] = Field(default_factory=dict, max_length=10)
+    note: str = Field("", max_length=300)
+
+
+class Serving(Preparation):
     id: int
-    servings: int = Field(gt=0, le=99)
+    variants: list[Preparation] = Field(default_factory=list, max_length=99)
+
+    def validate_recipe(self):
+        if self.variants:
+            check(len(self.variants) >= 2 and not self.answers and not self.note,
+                  "拆分后请分别填写每种做法")
+            check(sum(v.servings for v in self.variants) == self.servings,
+                  "各做法的份数之和应等于总份数")
+        for part in self.variants or [self]:
+            check(
+                all(0 < len(k) <= 20 and len(v) <= 20 and all(len(s) <= 120 for s in v)
+                    for k, v in part.answers.items()),
+                "菜品选项过长，请精简后再保存",
+            )
 
 
 @manage.post("/plan/{ident}")
-def confirm(ident: int, plan: list[Serving]):
+def confirm(ident: int, plan: list[Serving], latest_order: Optional[int] = None):
     check(0 < len(plan) <= 100 and len({p.id for p in plan}) == len(plan), "请先选择菜品")
     with db(True) as c:
         m = by_id(c, "meals", ident)
+        if latest_order is not None:
+            latest = c.execute("SELECT COALESCE(MAX(id),0) FROM orders WHERE meal=?", (ident,)).fetchone()[0]
+            check(latest == latest_order, "刚有新点单，请返回刷新记录，核对口味后再确认", 409)
         available = {
             d["id"]: d
             for r in c.execute("SELECT items FROM orders WHERE meal=? ORDER BY id", (ident,))
@@ -594,9 +635,11 @@ def confirm(ident: int, plan: list[Serving]):
         final, totals = [], defaultdict(Decimal)
         for p in plan:
             check(p.id in available, "菜品不存在，请刷新")
+            p.validate_recipe()
             dish = available[p.id]
             final.append(
-                dict(**p.model_dump(), name=dish["name"], ingredients=dish["ingredients"])
+                dict(**p.model_dump(exclude={"answers", "note"} if p.variants else {"variants"}),
+                     name=dish["name"], ingredients=dish["ingredients"])
             )
             for item in dish["ingredients"]:
                 amount, unit = item["amount"], item["unit"]
@@ -607,10 +650,25 @@ def confirm(ident: int, plan: list[Serving]):
                 totals[(item["name"], unit, amount is None)] += (
                     Decimal(str(amount or 0)) * p.servings
                 )
-        shopping = [
-            dict(name=n, unit=u, amount=None if unspecified else float(q), done=False)
-            for (n, u, unspecified), q in totals.items()
-        ]
+        previous = {
+            (row["name"], row["unit"], row["amount"] is None): row
+            for row in json.loads(m["shopping"])
+        }
+        shopping = []
+        for key, total in totals.items():
+            name, unit, unspecified = key
+            amount = None if unspecified else float(total)
+            old = previous.get(key, {})
+            row = dict(name=name, unit=unit, amount=amount, done=False)
+            if unspecified:
+                row["done"] = old.get("done", False)
+            else:
+                # Retain partial purchases across repeated revisions, in canonical units.
+                bought = old["amount"] if old.get("done") else old.get("bought", 0)
+                if bought:
+                    row["bought"] = bought
+                    row["done"] = bought >= amount
+            shopping.append(row)
         c.execute(
             "UPDATE meals SET opened=0,plan=?,shopping=? WHERE id=?",
             (json.dumps(final), json.dumps(shopping), ident),
@@ -623,7 +681,9 @@ def toggle(ident: int, index: int):
     with db(True) as c:
         items = json.loads(by_id(c, "meals", ident)["shopping"])
         check(0 <= index < len(items), "采购项不存在")
-        items[index]["done"] = not items[index]["done"]
+        row = items[index]
+        row["done"] = not row["done"]
+        row.pop("bought", None)
         c.execute("UPDATE meals SET shopping=? WHERE id=?", (json.dumps(items), ident))
     return {"ok": True}
 

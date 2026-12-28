@@ -16,7 +16,7 @@ DEFAULT_QUOTES = [
     "温馨提示：给厨师夸两句，出菜速度直接翻倍",
     "厨房现已接入玄学控温系统，好吃纯属天意",
     "如果某道菜格外好吃，那一定是今天锅气附体，下次不一定",
-    "忌口可以写，但厨师能不能记住全看缘分（开玩笑的，会看）",
+    "有忌口记得写下来，大厨备菜前会看",
     "盐放少放多全靠手抖幅度，每一口都是限量版",
     "本店不接受差评，差评一律视为客人味蕾尚未发育完全",
     "食材都是今天菜市场精挑细选的，挑剩下的我也没买",
@@ -78,6 +78,13 @@ def migrate(c):
             "INSERT INTO quotes(text, active) VALUES (?, 1)",
             [(q,) for q in DEFAULT_QUOTES],
         )
+
+
+def retire_old_default(c):
+    c.execute(
+        "UPDATE quotes SET active=0 WHERE text=?",
+        ("忌口可以写，但厨师能不能记住全看缘分（开玩笑的，会看）",),
+    )
 
 
 def list_all(c):

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
-  Check,
+  MoreHorizontal,
   ChevronRight,
-  ClipboardCopy,
   Link2,
   LogOut,
   Pencil,
@@ -20,17 +19,20 @@ import {
   OrderView,
   type Dashboard,
   type Dish,
-  type Party,
   type Option,
   type Message,
   type Meal,
 } from './shared'
 import { Panda, Art } from './Art'
 import { IngredientPicker, Pantry, ExportButton } from './Ingredients'
+import { ShoppingList } from './ShoppingList'
 import { QuotesPanel } from './Quotes'
+import { Categories } from './DishBrowser'
+import { mealInfo } from './mealPreferences'
+import { ChefMenu, choices, FinalDishes, MealNotes } from './ChefMenu'
 
 type Action = (url: string, data?: unknown, del?: boolean) => Promise<void>
-const sections = ['饭局', '菜品', '分类', '采购清单', '食材库', '语录']
+const sections = ['饭局', '菜品', '分类', '采购', '食材', '语录', '更多']
 const presets: Option[] = [
   {
     name: '辣度',
@@ -56,6 +58,9 @@ const presets: Option[] = [
 ]
 
 export default function Admin({ say }: { say: Message }) {
+  const [pendingOnly, filterShopping] = useState(false)
+  const [dishCategory, chooseCategory] = useState(0)
+  const [manageDish, more] = useState<Dish>()
   const [session, setSession] = useState<{ admin: boolean; demo: boolean }>()
   const [dash, setDash] = useState<Dashboard>()
   const [tab, setTab] = useState(0),
@@ -116,11 +121,22 @@ export default function Admin({ say }: { say: Message }) {
       await get()
       if (url.startsWith('meals/') && result.id) select(result.id)
       if (url.startsWith('categories/')) setCat({ id: 0, name: '' })
-      if (url.startsWith('plan/')) setTab(3)
+      if (url.startsWith('plan/')) {
+        setTab(3)
+        filterShopping(false)
+      }
+      more(undefined)
       setEdit(undefined)
       setParty(undefined)
       setPlan(false)
-      if (!url.startsWith('shopping/')) say(del ? '已删除' : '保存成功')
+      if (!url.startsWith('shopping/'))
+        say(
+          del
+            ? '已删除'
+            : url.startsWith('plan/')
+              ? '已更新采购清单'
+              : '保存成功',
+        )
     } catch (e) {
       fail((e as Error).message)
     } finally {
@@ -182,47 +198,122 @@ export default function Admin({ say }: { say: Message }) {
       </>
     )
   const invite = m ? location.origin + '/i/' + m.token : ''
+  const selectedCategory = dash.categories.some((c) => c.id === dishCategory)
+    ? dishCategory
+    : 0
+  const shownDishes = dash.dishes.filter(
+    (d) => !selectedCategory || d.category === selectedCategory,
+  )
+  const categoryCounts = new Map([[0, dash.dishes.length]])
+  for (const d of dash.dishes)
+    categoryCounts.set(d.category, (categoryCounts.get(d.category) || 0) + 1)
+  async function openChef() {
+    if (busy || !m) return
+    setBusy(true)
+    fail('')
+    try {
+      await get()
+      select(m.id)
+      say('')
+      setPlan(true)
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (plan && m)
+    return (
+      <ChefMenu
+        key={m.id}
+        party={m}
+        dash={dash}
+        close={close}
+        save={act}
+        error={error}
+        busy={busy}
+        reload={async () => {
+          fail('')
+          try {
+            await get()
+            return true
+          } catch (e) {
+            fail((e as Error).message)
+            return false
+          }
+        }}
+      />
+    )
+  const requests = m ? choices(m) : []
+  const preferences = m ? mealInfo(m, dash.dishes) : undefined
   return (
     <>
       {title()}
       <main className="wrap admin">
-        <div className="line toolbar">
-          <div className="strip">
-            {sections.map((s, i) => (
-              <button
-                key={s}
-                aria-pressed={tab === i}
-                onClick={() => {
-                  setTab(i)
-                  fail('')
-                }}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-          <div className="tools">
-            <ExportButton />
+        <nav className="kitchen-nav" aria-label="厨房导航">
+          {[0, 1, 3, 4, 6].map((i) => (
             <button
-              className="link"
-              onClick={async () => {
-                await api('admin/logout', {})
-                location.reload()
+              key={i}
+              aria-pressed={
+                tab === i || (tab === 2 && i === 1) || (tab === 5 && i === 6)
+              }
+              onClick={() => {
+                setTab(i)
+                fail('')
               }}
             >
-              <LogOut />
-              退出
+              {sections[i]}
+            </button>
+          ))}
+        </nav>
+        {(tab === 1 || tab === 2) && (
+          <div className="subtabs">
+            <button aria-pressed={tab === 1} onClick={() => setTab(1)}>
+              菜品列表
+            </button>
+            <button aria-pressed={tab === 2} onClick={() => setTab(2)}>
+              分类管理
             </button>
           </div>
-        </div>
+        )}
+        {tab === 6 && (
+          <div className="panel settings">
+            <button className="link" onClick={() => setTab(5)}>
+              <Pencil />
+              大厨语录
+            </button>
+            <div className="tools">
+              <ExportButton />
+              <button
+                className="link"
+                onClick={async () => {
+                  await api('admin/logout', {})
+                  location.reload()
+                }}
+              >
+                <LogOut />
+                退出
+              </button>
+            </div>
+          </div>
+        )}
+        {tab === 5 && (
+          <button className="link" onClick={() => setTab(6)}>
+            <ArrowLeft />
+            返回更多
+          </button>
+        )}
         {error && <p role="alert">{error}</p>}
         {(tab === 0 || tab === 3) && (
           <>
-            <div className="line toolbar">
+            <div className="line meal-select">
               <select
                 aria-label="选择饭局"
                 value={m?.id || 0}
-                onChange={(e) => select(Number(e.target.value))}
+                onChange={(e) => {
+                  select(Number(e.target.value))
+                  filterShopping(false)
+                }}
               >
                 {dash.meals.map((x) => (
                   <option key={x.id} value={x.id}>
@@ -230,29 +321,31 @@ export default function Admin({ say }: { say: Message }) {
                   </option>
                 ))}
               </select>
-              <button
-                className="primary"
-                onClick={() =>
-                  setParty({
-                    id: 0,
-                    token: '',
-                    title: '',
-                    guests: 4,
-                    starts: '',
-                    opened: true,
-                  })
-                }
-              >
-                <Plus />
-                新建饭局
-              </button>
+              {(tab === 0 || !m) && (
+                <button
+                  className={m ? 'soft' : 'primary'}
+                  onClick={() =>
+                    setParty({
+                      id: 0,
+                      token: '',
+                      title: '',
+                      guests: 4,
+                      starts: '',
+                      opened: true,
+                    })
+                  }
+                >
+                  <Plus />
+                  新建饭局
+                </button>
+              )}
             </div>
             {!m && <div className="empty">创建一场饭局，发链接给朋友吧</div>}
           </>
         )}
         {tab === 0 && m && (
           <>
-            <div className="panel">
+            <div className="panel meal-card">
               <div className="line">
                 <h2>{m.title}</h2>
                 <button className="link" onClick={() => setParty(m)}>
@@ -265,9 +358,12 @@ export default function Admin({ say }: { say: Message }) {
                 {m.opened ? '点菜中' : '已截止'}
               </p>
               <div className="chips">
-                <button className="primary" onClick={() => copy(invite, say)}>
+                <button
+                  className={m.orders.length || !m.opened ? 'soft' : 'primary'}
+                  onClick={() => copy(invite, say)}
+                >
                   <Link2 />
-                  复制邀请链接
+                  {m.opened ? '复制邀请链接' : '复制菜单链接'}
                 </button>
                 <a href={invite} className="soft">
                   查看菜单
@@ -283,25 +379,52 @@ export default function Admin({ say }: { say: Message }) {
                 </button>
               </div>
             </div>
-            <div className="panel">
+            <div className="panel meal-card">
               <div className="line">
                 <h2>大家想吃</h2>
-                <button className="link" onClick={() => setPlan(true)}>
-                  确定菜单
-                  <ChevronRight />
+                <button className="primary" disabled={busy} onClick={openChef}>
+                  <Plus size={16} />
+                  大厨加菜
                 </button>
               </div>
+              <p className="muted">
+                预计 {m.guests} 人 · {m.orders.length} 份点单 ·{' '}
+                {requests.length} 道菜
+              </p>
               <div className="chips">
-                {choices(m).map((i) => (
-                  <span className="pill" key={i.id}>
-                    {i.name} · {i.count} 人
+                {requests.map((i) => (
+                  <span
+                    className={
+                      preferences?.byDish.get(i.id)?.conflicts.size
+                        ? 'pill taste-diff'
+                        : 'pill'
+                    }
+                    key={i.id}
+                  >
+                    {i.name} · {i.count} 单
+                    {preferences?.byDish.get(i.id)?.conflicts.size
+                      ? ' · 口味不同'
+                      : ''}
                   </span>
                 ))}
               </div>
+              <MealNotes info={preferences!} />
               {!m.orders.length && (
-                <p className="muted">暂时没有人点菜，也可以直接确定菜单。</p>
+                <p className="muted">还没有人点菜，大厨可以先加菜。</p>
               )}
             </div>
+            {!!m.plan.length && (
+              <section className="panel meal-card">
+                <div className="line">
+                  <h2>最终菜单 · {m.plan.length} 道</h2>
+                  <button className="link" onClick={() => setTab(3)}>
+                    查看采购清单
+                    <ChevronRight />
+                  </button>
+                </div>
+                <FinalDishes party={m} info={preferences!} />
+              </section>
+            )}
             <div className="line">
               <h2>点菜记录 · {m.orders.length}</h2>
               <button
@@ -326,7 +449,7 @@ export default function Admin({ say }: { say: Message }) {
         {tab === 1 && (
           <>
             <div className="line toolbar">
-              <h2>菜品管理 · {dash.dishes.length}</h2>
+              <h2>菜品管理 · {shownDishes.length}</h2>
               <button
                 className="primary"
                 onClick={() =>
@@ -337,7 +460,7 @@ export default function Admin({ say }: { say: Message }) {
                         intro: '',
                         active: true,
                         featured: false,
-                        category: dash.categories[0].id,
+                        category: selectedCategory || dash.categories[0].id,
                         ingredients: [],
                         options: [],
                         art: 0,
@@ -351,8 +474,21 @@ export default function Admin({ say }: { say: Message }) {
                 添加菜品
               </button>
             </div>
+            <div className="filters manage-categories">
+              <Categories
+                categories={dash.categories}
+                counts={categoryCounts}
+                cat={selectedCategory}
+                onChoose={chooseCategory}
+              />
+            </div>
             <div className="panel">
-              {dash.dishes.map((d) => (
+              {!shownDishes.length && (
+                <p className="muted">
+                  {selectedCategory ? '这个分类还没有菜品。' : '还没有菜品。'}
+                </p>
+              )}
+              {shownDishes.map((d) => (
                 <div className="row" key={d.id}>
                   <button className="editline" onClick={() => setEdit(d)}>
                     <div className="mini">
@@ -368,27 +504,57 @@ export default function Admin({ say }: { say: Message }) {
                     </div>
                   </button>
                   <button
-                    className="icon"
-                    aria-label={'编辑' + d.name}
-                    onClick={() => setEdit(d)}
-                  >
-                    <Pencil />
-                  </button>
-                  <button
-                    className="icon"
-                    aria-label={'删除' + d.name}
+                    role="switch"
+                    className="availability"
+                    aria-checked={d.active}
+                    aria-label={d.name + '上架'}
+                    disabled={busy}
                     onClick={() =>
-                      confirm(
-                        '删除「' + d.name + '」？以前的点菜记录会保留。',
-                      ) && act('dishes/' + d.id, undefined, true)
+                      act('availability/' + d.id, { active: !d.active })
                     }
                   >
-                    <Trash />
+                    <span />
+                  </button>
+                  <button
+                    aria-label={'更多操作 · ' + d.name}
+                    className="icon"
+                    onClick={() => more(d)}
+                  >
+                    <MoreHorizontal size={20} />
                   </button>
                 </div>
               ))}
             </div>
           </>
+        )}
+        {manageDish && (
+          <Sheet title={manageDish.name} close={() => !busy && more(undefined)}>
+            <div className="body settings">
+              <button
+                className="link"
+                onClick={() => {
+                  setEdit(manageDish)
+                  more(undefined)
+                }}
+              >
+                <Pencil />
+                编辑菜品
+              </button>
+              <button
+                className="link danger"
+                disabled={busy}
+                onClick={() =>
+                  confirm(
+                    '删除「' + manageDish.name + '」？以前的点菜记录会保留。',
+                  ) && act('dishes/' + manageDish.id, undefined, true)
+                }
+              >
+                <Trash />
+                删除菜品
+              </button>
+              {error && <p role="alert">{error}</p>}
+            </div>
+          </Sheet>
         )}
         {tab === 2 && (
           <div className="panel">
@@ -453,51 +619,28 @@ export default function Admin({ say }: { say: Message }) {
           <section className="panel">
             <div className="line">
               <h2>采购清单</h2>
-              <button className="link" onClick={() => setPlan(true)}>
-                {m.plan.length ? '调整份数' : '确定菜单'}
+              <button className="link" disabled={busy} onClick={openChef}>
+                {m.plan.length ? '调整菜单' : '大厨加菜'}
                 <ChevronRight />
               </button>
             </div>
-            <p>
-              {m.plan.map((d) => d.name + ' × ' + d.servings).join('、') ||
-                '确认菜单和份数后，按菜谱汇总食材。'}
-            </p>
-            {m.shopping.map((item, i) => (
-              <button
-                key={i}
-                className={'row shopping' + (item.done ? ' done' : '')}
-                disabled={busy}
-                onClick={() => act('shopping/' + m.id + '/' + i, {})}
-              >
-                <span>{item.done && <Check />}</span>
-                {item.name}
-                <span className="spacer" />
-                {item.amount ?? '适量'}
-                {item.unit}
-              </button>
-            ))}
+            {m.plan.length ? (
+              <>
+                <MealNotes info={preferences!} />
+                <FinalDishes party={m} info={preferences!} />
+              </>
+            ) : (
+              <p>确认菜单和份数后，按菜谱汇总食材。</p>
+            )}
             {!!m.shopping.length && (
-              <button
-                className="soft"
-                onClick={() =>
-                  copy(
-                    m.shopping
-                      .map(
-                        (v) =>
-                          (v.done ? '☑ ' : '□ ') +
-                          v.name +
-                          ' ' +
-                          (v.amount ?? '适量') +
-                          v.unit,
-                      )
-                      .join('\n'),
-                    say,
-                  )
-                }
-              >
-                <ClipboardCopy />
-                复制清单
-              </button>
+              <ShoppingList
+                items={m.shopping}
+                busy={busy}
+                pendingOnly={pendingOnly}
+                filter={filterShopping}
+                toggle={(index) => act('shopping/' + m.id + '/' + index, {})}
+                copyList={(text) => copy(text, say)}
+              />
             )}
             {!!m.plan.length && !m.shopping.length && (
               <small>这些菜还没有填写食材。</small>
@@ -511,7 +654,15 @@ export default function Admin({ say }: { say: Message }) {
           <QuotesPanel quotes={dash.quotes || []} act={act} busy={busy} />
         )}
         {party && (
-          <Sheet title={party.id ? '编辑饭局' : '新建饭局'} close={close}>
+          <Sheet
+            title={party.id ? '编辑饭局' : '新建饭局'}
+            close={close}
+            dirty={
+              party.id
+                ? party !== m
+                : !!(party.title || party.starts || party.guests !== 4)
+            }
+          >
             <form
               onSubmit={(e) => {
                 e.preventDefault()
@@ -575,32 +726,11 @@ export default function Admin({ say }: { say: Message }) {
             close={close}
           />
         )}
-        {plan && m && (
-          <Planner
-            party={m}
-            dash={dash}
-            save={act}
-            busy={busy}
-            error={error}
-            close={close}
-          />
-        )}
       </main>
     </>
   )
 }
 
-function choices(m: Party) {
-  const all = new Map<number, { id: number; name: string; count: number }>()
-  for (const o of m.orders)
-    for (const d of o.items)
-      all.set(d.id, {
-        id: d.id,
-        name: d.name,
-        count: (all.get(d.id)?.count || 0) + 1,
-      })
-  return [...all.values()].sort((a, b) => b.count - a.count)
-}
 type Props = {
   dash: Dashboard
   save: Action
@@ -608,80 +738,6 @@ type Props = {
   close: () => void
   error: string
 }
-function Planner({
-  party: m,
-  dash,
-  save,
-  busy,
-  close,
-  error,
-}: Props & { party: Party }) {
-  const list = choices(m)
-  const dishes = [
-    ...new Map(
-      [...list, ...dash.dishes, ...m.plan].map((d) => [d.id, d]),
-    ).values(),
-  ]
-  const [nums, set] = useState<Record<number, number>>(
-    Object.fromEntries(
-      m.plan.length
-        ? m.plan.map((d) => [d.id, d.servings])
-        : list.map((d) => [d.id, 1]),
-    ),
-  )
-  return (
-    <Sheet title="确定菜单" close={close}>
-      <div className="body">
-        <p>
-          每道被点的菜默认做 1
-          份。确认后截止点菜，重新汇总食材并重置勾选。口味和加量请参考订单手动调整。
-        </p>
-        {dishes.map((d) => (
-          <div className="row" key={d.id}>
-            <b>{d.name}</b>
-            <small>{list.find((v) => v.id === d.id)?.count || 0} 人想吃</small>
-            <span className="spacer" />
-            <button
-              className="icon"
-              aria-label={d.name + '减少'}
-              disabled={!nums[d.id]}
-              onClick={() => set({ ...nums, [d.id]: nums[d.id] - 1 })}
-            >
-              −
-            </button>
-            {nums[d.id] || 0}
-            <button
-              className="icon"
-              disabled={nums[d.id] >= 99}
-              aria-label={d.name + '增加'}
-              onClick={() => set({ ...nums, [d.id]: (nums[d.id] || 0) + 1 })}
-            >
-              +
-            </button>
-          </div>
-        ))}
-        <p role="alert">{error}</p>
-      </div>
-      <footer>
-        <button
-          className="primary wide"
-          disabled={busy}
-          onClick={() =>
-            save(
-              'plan/' + m.id,
-              Object.entries(nums)
-                .filter(([, v]) => v)
-                .map(([id, servings]) => ({ id: Number(id), servings })),
-            )
-          }
-        >
-          生成采购清单
-        </button>
-      </footer>
-    </Sheet>
-  )
-}
-
 async function upload(file: File) {
   if (
     file.size > 20 * 1024 * 1024 ||
@@ -731,6 +787,7 @@ function Editor({
   error,
 }: Props & { initial: Dish }) {
   const [d, set] = useState(initial),
+    [pendingBatch, setPendingBatch] = useState(false),
     [uploading, start] = useState(false),
     [imageError, fail] = useState('')
   function change(v: Partial<Dish>) {
@@ -740,7 +797,15 @@ function Editor({
     change({ options: d.options.map((o, k) => (k === i ? { ...o, ...v } : o)) })
   }
   return (
-    <Sheet title={d.id ? '编辑菜品' : '添加菜品'} close={close}>
+    <Sheet
+      title={d.id ? '编辑菜品' : '添加菜品'}
+      close={close}
+      dirty={
+        pendingBatch ||
+        uploading ||
+        JSON.stringify(d) !== JSON.stringify(initial)
+      }
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -839,6 +904,7 @@ function Editor({
             ))}
           </div>
           <IngredientPicker
+            pending={setPendingBatch}
             items={dash.ingredients}
             chosen={d.ingredients}
             change={(ingredients) => change({ ingredients })}
@@ -853,15 +919,33 @@ function Editor({
           </label>
           <h3>点菜选项</h3>
           {d.options.map((o, i) => (
-            <div className="optbox" key={i}>
+            <details
+              className="optbox"
+              key={i}
+              open={i >= initial.options.length}
+            >
+              <summary>
+                <b>{o.name || '自定义选项'}</b>
+                <small>
+                  {o.kind === 'text'
+                    ? '文字'
+                    : o.kind === 'one'
+                      ? '单选'
+                      : '多选'}
+                  {o.required ? ' · 必填' : ''}
+                </small>
+                {o.kind !== 'text' && <span>{o.values.join('、')}</span>}
+              </summary>
               <div className="inline">
                 <input
+                  aria-label="选项名称"
                   placeholder="名称"
                   required
                   value={o.name}
                   onChange={(e) => opt(i, { name: e.target.value })}
                 />
                 <select
+                  aria-label="选择方式"
                   value={o.kind}
                   onChange={(e) =>
                     opt(i, { kind: e.target.value as Option['kind'] })
@@ -900,7 +984,7 @@ function Editor({
                 />
                 必填
               </label>
-            </div>
+            </details>
           ))}
           <div className="chips">
             {presets
@@ -921,7 +1005,11 @@ function Editor({
         </div>
         <footer>
           {error && <p role="alert">{error}</p>}
-          <button className="primary grow" disabled={busy || uploading}>
+          {pendingBatch && <small>请先加入或清空批量粘贴的食材</small>}
+          <button
+            className="primary grow"
+            disabled={busy || uploading || pendingBatch}
+          >
             保存菜品
           </button>
         </footer>

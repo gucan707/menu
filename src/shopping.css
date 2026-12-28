@@ -1,0 +1,31 @@
+.row.shopping {
+  gap: 8px;
+}
+.shopping-group {
+  justify-content: space-between;
+  padding-block: 3px;
+  /* Align the label with single-unit rows (22px check + 8px gap). */
+  padding-inline-start: 30px;
+}
+.shopping-group > b {
+  min-width: min(3em, 27%);
+  font-weight: 600;
+}
+.shopping-group .bought {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.shopping-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 14px;
+  min-width: 0;
+}
+.shopping-amounts .shopping {
+  min-height: var(--button-height);
+  overflow-wrap: anywhere;
+}
+.shopping > span:first-child {
+  flex: none;
+}

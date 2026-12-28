@@ -53,7 +53,7 @@
   border: 1.5px solid var(--stroke);
   font-size: 13px;
   font-weight: 600;
-  min-height: 34px;
+  min-height: var(--button-height);
   border-radius: 10px;
   padding: 5px 11px;
   gap: 4px;
@@ -82,10 +82,7 @@
 .amounts > div {
   display: grid;
   gap: 7px;
-  grid-template-columns: minmax(70px, 1.25fr) minmax(59px, 1fr) minmax(
-      62px,
-      1fr
-    ) 34px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(58px, 1fr) minmax(60px, 1fr) var(--button-height);
   align-items: center;
   overflow-wrap: anywhere;
 }
@@ -97,8 +94,23 @@
 }
 
 .amounts .icon {
-  width: 34px;
-  height: 34px;
+  width: var(--button-height);
+  height: var(--button-height);
+}
+
+.amounts select {
+  height: var(--button-height);
+  min-height: var(--button-height);
+  line-height: normal;
+  padding: 0 20px 0 6px;
+  background-position: right 4px center;
+  background-size: 14px;
+}
+
+.amounts .unit-hint {
+  grid-column: 1 / -1;
+  color: var(--brand-dark);
+  margin: -5px 0 5px;
 }
 
 .amounts b small {
@@ -106,13 +118,26 @@
   color: var(--brand);
 }
 
-@media (max-width: 480px) {
-  .admin .toolbar .strip {
-    gap: 6px;
+.fresh {
+  animation: ingredient-added 2s ease-out;
+}
+@keyframes ingredient-added {
+  from {
+    background: var(--honey-soft);
   }
-  .admin .toolbar .strip button {
-    font-size: 13px;
-    padding-inline: 13px;
-    height: 33px;
+  to {
+    background: transparent;
   }
+}
+.batch {
+  margin-bottom: 12px;
+}
+.recipe-pick h3 {
+  margin: 10px 0;
+}
+.recipe-pick .line .link {
+  flex: none;
+}
+.findfood input {
+  width: 100%;
 }

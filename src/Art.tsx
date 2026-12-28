@@ -349,7 +349,7 @@ export function Art({
     )
   }
   return (
-    <div className="art">
+    <div className="art" style={{backgroundColor:DISH_BG[(((art||1)-1)%12+12)%12+1]}}>
       <DishSvg art={art || 1} />
     </div>
   )

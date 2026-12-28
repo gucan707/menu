@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   Check,
   Download,
@@ -17,25 +17,9 @@ import {
   type Message,
 } from './shared'
 import './ingredients.css'
+import { convertAmount, units } from './units'
 
 const normalize = (s: string) => s.trim().normalize('NFKC').toLowerCase()
-const units = [
-  '克',
-  '千克',
-  '个',
-  '根',
-  '颗',
-  '瓣',
-  '片',
-  '勺',
-  '毫升',
-  '升',
-  '碗',
-  '把',
-  '块',
-  '袋',
-  '盒',
-]
 function UnitHints() {
   return (
     <datalist id="common-units">
@@ -47,17 +31,70 @@ function UnitHints() {
 }
 
 export function IngredientPicker({
+  pending,
   items,
   chosen,
   change,
 }: {
   items: PantryItem[]
+  pending: (value: boolean) => void
   chosen: Ingredient[]
   change: (next: Ingredient[]) => void
 }) {
   const [text, set] = useState(''),
     [more, show] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const [batch, showBatch] = useState(false)
+  const [pasted, paste] = useState('')
+  const [warning, warn] = useState('')
+  const [highlight, mark] = useState<string[]>([])
+  const [unitHints, setUnitHints] = useState(new Map<string, string>())
+  const [deleted, remember] = useState<{ index: number; item: Ingredient }>()
+  const amounts = useRef<(HTMLInputElement | null)[]>([])
+  useEffect(() => {
+    if (!highlight.length) return
+    const timer = setTimeout(() => mark([]), 2000)
+    return () => clearTimeout(timer)
+  }, [highlight])
+  function bulk() {
+    const list: Ingredient[] = []
+    const names = new Set(chosen.map((x) => normalize(x.name)))
+    for (const line of pasted.split(/[\n,，;；、]+/)) {
+      const clean = line.normalize('NFKC').trim()
+      if (!clean) continue
+      if (/[-−]\s*\d|\d\s*\/\s*\d/.test(clean))
+        return warn('请把「' + clean + '」的用量写成正数或小数')
+      const parts = clean.match(/^(.+?)\s*(\d+(?:\.\d+)?)\s*([^\d\s]{0,10})$/)
+      const name = (parts?.[1] || clean.replace(/适量$/, '')).trim()
+      const amount = parts ? Number(parts[2]) : null
+      const key = normalize(name)
+      if (
+        !key ||
+        name.length > 32 ||
+        (amount !== null && (amount <= 0 || amount > 100000))
+      )
+        return warn('请检查「' + clean + '」的名称和用量')
+      if (names.has(key))
+        return warn('「' + name + '」重复了，请合并用量或删除重复项')
+      names.add(key)
+      const item = items.find((x) => normalize(x.name) === key)
+      list.push({
+        id: item?.id,
+        name: item?.name || name,
+        amount,
+        unit: parts?.[3] || item?.unit || '',
+      })
+    }
+    if (!list.length || list.length + chosen.length > 50)
+      return warn('请填写食材，每道菜最多 50 种')
+    change([...chosen, ...list])
+    mark(list.map((x) => x.name))
+    pending(false)
+    paste('')
+    showBatch(false)
+    set('')
+    show(false)
+  }
   const query = normalize(text)
   const ordered = [...items].sort(
     (a, b) =>
@@ -74,16 +111,78 @@ export function IngredientPicker({
       { id: item?.id, name, unit: item?.unit || '', amount: null },
     ])
     set('')
+    mark([name])
     if (query) input.current?.focus({ preventScroll: true })
   }
   function patch(index: number, delta: Partial<Ingredient>) {
     change(chosen.map((v, k) => (index === k ? { ...v, ...delta } : v)))
   }
+  function hint(name: string, message?: string) {
+    setUnitHints((prev) => {
+      const next = new Map(prev)
+      if (message) next.set(name, message)
+      else next.delete(name)
+      return next
+    })
+  }
+  function switchUnit(i: number, unit: string) {
+    const item = chosen[i]
+    const amount = convertAmount(item.amount, item.unit, unit)
+    const previous = String(item.amount) + item.unit
+    if (amount !== null && amount > 100000) {
+      hint(item.name, '换算后超过用量上限，已保留 ' + previous)
+      return
+    }
+    hint(
+      item.name,
+      amount === null && item.amount !== null
+        ? previous + ' 无法自动换算，请重新填写用量，留空按适量。'
+        : undefined,
+    )
+    patch(i, { unit, amount })
+  }
   return (
     <section className="recipe-pick">
-      <h3>
-        每份食材 <small>选填 · 已选 {chosen.length} 种</small>
-      </h3>
+      <div className="line">
+        <h3>
+          每份食材 <small>选填 · 已选 {chosen.length} 种</small>
+        </h3>
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            warn('')
+            if (batch && pasted.trim() && !confirm('放弃尚未加入的食材吗？'))
+              return
+            if (batch) {
+              paste('')
+              pending(false)
+            }
+            showBatch(!batch)
+          }}
+        >
+          {batch ? '收起' : '批量粘贴'}
+        </button>
+      </div>
+      {batch && (
+        <div className="batch">
+          <small>每行一种，例如「土豆 2个」，用量可不填。</small>
+          <textarea
+            aria-label="批量填写食材"
+            value={pasted}
+            onChange={(e) => {
+              pending(!!e.target.value.trim())
+              paste(e.target.value)
+              warn('')
+            }}
+            placeholder={'土豆 2个\n胡萝卜 150克\n盐 适量'}
+          />
+          {warning && <p role="alert">{warning}</p>}
+          <button type="button" className="soft" onClick={bulk}>
+            加入食材
+          </button>
+        </div>
+      )}
       <div className="findfood">
         <Search size={17} />
         <input
@@ -151,7 +250,31 @@ export function IngredientPicker({
           {query && match(text) >= 0 && !exact && <small>已经选过了</small>}
         </div>
       </div>
-      <UnitHints />
+      {deleted && (
+        <div className="undo">
+          已移除{deleted.item.name}
+          <button
+            type="button"
+            disabled={chosen.length >= 50 || match(deleted.item.name) !== -1}
+            onClick={() => {
+              const next = [...chosen]
+              next.splice(deleted.index, 0, deleted.item)
+              change(next)
+              mark([deleted.item.name])
+              remember(undefined)
+            }}
+          >
+            撤销
+          </button>
+          <button
+            type="button"
+            aria-label="关闭移除提示"
+            onClick={() => remember(undefined)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {chosen.length > 0 && (
         <div className="amounts">
           <div>
@@ -160,7 +283,10 @@ export function IngredientPicker({
             <small>单位</small>
           </div>
           {chosen.map((item, i) => (
-            <div key={item.id ?? item.name}>
+            <div
+              className={highlight.includes(item.name) ? 'fresh' : ''}
+              key={item.id ?? item.name}
+            >
               <b>
                 {item.name}
                 {!item.id && <small>新</small>}
@@ -168,35 +294,72 @@ export function IngredientPicker({
               <input
                 type="number"
                 inputMode="decimal"
+                ref={(el) => {
+                  amounts.current[i] = el
+                }}
+                enterKeyHint={i + 1 < chosen.length ? 'next' : 'done'}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    const next = amounts.current[i + 1]
+                    if (next) {
+                      next.focus()
+                      next.select()
+                    } else e.currentTarget.blur()
+                  }
+                }}
                 aria-label={item.name + '用量'}
                 placeholder="适量"
-                min="0.001"
+                min="0.000001"
                 max={100000}
                 step="any"
                 value={item.amount ?? ''}
-                onChange={(e) =>
+                onChange={(e) => {
+                  hint(item.name)
                   patch(i, {
                     amount:
                       e.target.value === '' ? null : Number(e.target.value),
                   })
-                }
+                }}
               />
-              <input
+              <select
                 aria-label={item.name + '单位'}
-                maxLength={10}
-                list="common-units"
-                placeholder="单位"
                 value={item.unit}
-                onChange={(e) => patch(i, { unit: e.target.value })}
-              />
+                onChange={(e) => switchUnit(i, e.target.value)}
+              >
+                <option value="">无</option>
+                {[
+                  ...new Set([
+                    ...units,
+                    item.unit,
+                    items.find((x) => x.id === item.id)?.unit,
+                  ]),
+                ].map(
+                  (u) =>
+                    u && (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ),
+                )}
+              </select>
               <button
                 className="icon"
                 type="button"
                 aria-label={'移除' + item.name}
-                onClick={() => change(chosen.filter((_, k) => i !== k))}
+                onClick={() => {
+                  hint(item.name)
+                  remember({ index: i, item })
+                  change(chosen.filter((_, k) => i !== k))
+                }}
               >
                 <X />
               </button>
+              {unitHints.has(item.name) && (
+                <small role="status" className="unit-hint">
+                  {unitHints.get(item.name)}
+                </small>
+              )}
             </div>
           ))}
           {chosen.some((i) => !i.id) && (
@@ -250,7 +413,7 @@ export function Pantry({
   }
   return (
     <>
-      <div className="line toolbar">
+      <div className="line toolbar section-heading">
         <h2>食材库 · {items.length}</h2>
         <button
           className="primary"
@@ -291,6 +454,11 @@ export function Pantry({
       </div>
       {draft && (
         <Sheet
+          dirty={
+            draft.id
+              ? items.find((x) => x.id === draft.id) !== draft
+              : !!(draft.name || draft.unit)
+          }
           title={draft.id ? '编辑食材' : '新增食材'}
           close={() => !busy && edit(undefined)}
         >
@@ -315,14 +483,14 @@ export function Pantry({
                 <input
                   list="common-units"
                   maxLength={10}
-                  placeholder="例如 克、个、把"
+                  placeholder="例如 克、个、片"
                   value={draft.unit}
                   onChange={(e) => edit({ ...draft, unit: e.target.value })}
                 />
               </label>
               <UnitHints />
               <div className="pick-chips">
-                {units.slice(0, 9).map((u) => (
+                {units.map((u) => (
                   <button
                     type="button"
                     key={u}
