@@ -4,7 +4,6 @@ import {
   Check,
   ChevronRight,
   ClipboardCopy,
-  Download,
   Link2,
   LogOut,
   Pencil,
@@ -26,10 +25,12 @@ import {
   type Message,
   type Meal,
 } from './shared'
-import { Bear, Art } from './Art'
+import { Panda, Art } from './Art'
+import { IngredientPicker, Pantry, ExportButton } from './Ingredients'
+import { QuotesPanel } from './Quotes'
 
 type Action = (url: string, data?: unknown, del?: boolean) => Promise<void>
-const sections = ['饭局', '菜品', '分类', '采购清单']
+const sections = ['饭局', '菜品', '分类', '采购清单', '食材库', '语录']
 const presets: Option[] = [
   {
     name: '辣度',
@@ -130,11 +131,13 @@ export default function Admin({ say }: { say: Message }) {
     <header className="top">
       <div className="wrap line">
         <a href="/" className="brand">
-          <Bear />
-          熊家厨房
+          <span className="panda-frame">
+            <Panda />
+          </span>
+          熊猫大酒楼 · 厨房
         </a>
         <a className="manage-link" href="/">
-          <ArrowLeft size={17} />
+          <ArrowLeft size={16} />
           回菜单
         </a>
       </div>
@@ -152,8 +155,10 @@ export default function Admin({ say }: { say: Message }) {
               login()
             }}
           >
-            <Bear />
-            <h2>厨房管理</h2>
+            <span className="panda-frame lg">
+              <Panda />
+            </span>
+            <h2>熊猫大酒楼 · 厨房</h2>
             {session?.demo ? (
               <p>本地体验模式，无需密码。</p>
             ) : (
@@ -197,10 +202,7 @@ export default function Admin({ say }: { say: Message }) {
             ))}
           </div>
           <div className="tools">
-            <a className="link" href="/api/admin/export" download>
-              <Download />
-              导出数据
-            </a>
+            <ExportButton />
             <button
               className="link"
               onClick={async () => {
@@ -501,6 +503,12 @@ export default function Admin({ say }: { say: Message }) {
               <small>这些菜还没有填写食材。</small>
             )}
           </section>
+        )}
+        {tab === 4 && (
+          <Pantry items={dash.ingredients} reload={get} say={say} />
+        )}
+        {tab === 5 && (
+          <QuotesPanel quotes={dash.quotes || []} act={act} busy={busy} />
         )}
         {party && (
           <Sheet title={party.id ? '编辑饭局' : '新建饭局'} close={close}>
@@ -830,85 +838,11 @@ function Editor({
               </label>
             ))}
           </div>
-          <h3>
-            每份食材 <small>选填</small>
-          </h3>
-          {d.ingredients.map((item, i) => (
-            <div className="inline ing" key={i}>
-              <input
-                placeholder="食材"
-                required
-                value={item.name}
-                onChange={(e) =>
-                  change({
-                    ingredients: d.ingredients.map((a, k) =>
-                      i === k ? { ...a, name: e.target.value } : a,
-                    ),
-                  })
-                }
-              />
-              <input
-                type="number"
-                step="any"
-                min={0.001}
-                placeholder="适量"
-                value={item.amount ?? ''}
-                onChange={(e) =>
-                  change({
-                    ingredients: d.ingredients.map((a, k) =>
-                      i === k
-                        ? {
-                            ...a,
-                            amount:
-                              e.target.value === ''
-                                ? null
-                                : Number(e.target.value),
-                          }
-                        : a,
-                    ),
-                  })
-                }
-              />
-              <input
-                placeholder="单位"
-                value={item.unit}
-                onChange={(e) =>
-                  change({
-                    ingredients: d.ingredients.map((a, k) =>
-                      i === k ? { ...a, unit: e.target.value } : a,
-                    ),
-                  })
-                }
-              />
-              <button
-                className="icon"
-                type="button"
-                aria-label="删除食材"
-                onClick={() =>
-                  change({
-                    ingredients: d.ingredients.filter((_, k) => i !== k),
-                  })
-                }
-              >
-                <X />
-              </button>
-            </div>
-          ))}
-          <button
-            className="soft"
-            type="button"
-            onClick={() =>
-              change({
-                ingredients: [
-                  ...d.ingredients,
-                  { name: '', amount: null, unit: '' },
-                ],
-              })
-            }
-          >
-            <Plus />
-            添加食材
-          </button>
+          <IngredientPicker
+            items={dash.ingredients}
+            chosen={d.ingredients}
+            change={(ingredients) => change({ ingredients })}
+          />
           <label>
             厨师备注 <small>仅自己可见</small>
             <textarea

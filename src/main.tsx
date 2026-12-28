@@ -1,28 +1,18 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import {
-  ArrowRight,
   Check,
   ChefHat,
-  ChevronRight,
   ClipboardList,
-  Clock3,
   CookingPot,
+  Flame,
   Heart,
   Minus,
   Plus,
+  RefreshCw,
   Search,
   ShoppingBag,
   Star,
-  Users,
-  Utensils,
-  Carrot,
-  Soup,
-  Salad,
-  Beef,
-  IceCreamBowl,
-  LayoutGrid,
-  Wheat,
 } from 'lucide-react'
 import {
   api,
@@ -34,28 +24,22 @@ import {
   type GuestData,
   type Receipt,
 } from './shared'
-import { Bear, Art, Kitchen } from './Art'
+import { Panda, Art } from './Art'
 import './style.css'
 
 const Admin = lazy(() => import('./Admin'))
 const invite = location.pathname.startsWith('/i/')
   ? location.pathname.slice(3)
   : ''
-const tabs = [
-  ['点菜', Utensils],
-  ['大家想吃', Users],
-  ['我的订单', ClipboardList],
-] as const
-const catIcons: Record<string, typeof Beef> = {
-  荤菜: Beef,
-  素菜: Carrot,
-  凉菜: Salad,
-  汤羹: Soup,
-  主食: Wheat,
-  甜品: IceCreamBowl,
-}
+const FALLBACK_QUOTES = [
+  '本店荣获我家客厅米其林零星推荐',
+  '欢迎光临熊猫大酒楼，本店免单，但洗碗名额有限，先到先得',
+  '本店所有菜品均采用大概、好像、差不多精准调味法',
+]
+
 type Pick = { id: number; answers: Record<string, string[]> }
 const key = 'bear-menu-v1:' + invite
+
 function load<T>(name: string, defaultValue: T): T {
   try {
     return JSON.parse(localStorage.getItem(name) ?? 'null') ?? defaultValue
@@ -76,6 +60,30 @@ function proof() {
     v.toString(16).padStart(2, '0'),
   ).join('')
 }
+function hasRequired(d: Dish) {
+  return d.options.some((o) => o.required)
+}
+function hasSpicyOption(d: Dish) {
+  return d.options.some((o) => o.name.includes('辣'))
+}
+function pickRandomQuote(pool: string[], prev?: string) {
+  const list = pool.length ? pool : FALLBACK_QUOTES
+  if (list.length === 1) return list[0]
+  const candidates = list.filter((q) => q !== prev)
+  const source = candidates.length ? candidates : list
+  return source[Math.floor(Math.random() * source.length)]
+}
+function shortAnswers(item: Pick) {
+  return Object.entries(item.answers)
+    .filter(([, v]) => v.length)
+    .map(([k, v]) => (k === '备注' ? v[0] : v.join('·')))
+    .join(' · ')
+}
+function labels(item: Pick) {
+  return Object.entries(item.answers)
+    .filter(([, v]) => v.length)
+    .map(([k, v]) => k + '：' + v.join('、'))
+}
 
 function App() {
   const [tip, setTip] = useState('')
@@ -83,12 +91,12 @@ function App() {
   function say(s: string) {
     setTip(s)
     clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setTip(''), 3000)
+    timer.current = window.setTimeout(() => setTip(''), 2800)
   }
   return (
     <>
       {location.pathname === '/admin' ? (
-        <Suspense fallback={<p>正在打开厨房…</p>}>
+        <Suspense fallback={<p className="empty">正在打开厨房…</p>}>
           <Admin say={say} />
         </Suspense>
       ) : (
@@ -100,37 +108,46 @@ function App() {
     </>
   )
 }
+
 function Menu({ say }: { say: Message }) {
   const [data, setData] = useState<GuestData>()
   const [error, setError] = useState('')
-  const [tab, setTab] = useState(0),
-    [cat, setCat] = useState(0),
-    [search, setSearch] = useState('')
-  const [current, setCurrent] = useState<Dish>(),
-    [checkout, setCheckout] = useState(false)
+  const [tab, setTab] = useState(0)
+  const [cat, setCat] = useState(0)
+  const [search, setSearch] = useState('')
+  const [current, setCurrent] = useState<Dish>()
+  const [checkout, setCheckout] = useState(false)
   const [cart, setCart] = useState<Pick[]>(() => load(key, []))
   const [orders, setOrders] = useState<Receipt[]>(() =>
     load('bear-receipts', []),
   )
-  const [name, setName] = useState(''),
-    [note, setNote] = useState(''),
-    [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState(''),
-    [success, setSuccess] = useState(false)
+  const [name, setName] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [success, setSuccess] = useState(false)
+  const [quote, setQuote] = useState('')
+  const [quoteBump, setQuoteBump] = useState(0)
   const [nonce, setNonce] = useState<string>(() =>
     load(key + ':proof', proof()),
   )
+
   async function refresh() {
     try {
       const result = await api<GuestData>(
         'menu?token=' + encodeURIComponent(invite),
       )
       setData(result)
+      setQuote((prev) => {
+        const pool = result.quotes?.length ? result.quotes : FALLBACK_QUOTES
+        return prev && pool.includes(prev) ? prev : pickRandomQuote(pool)
+      })
       setError('')
     } catch (e) {
       setError((e as Error).message)
     }
   }
+
   useEffect(() => {
     refresh()
     const poll = window.setInterval(() => {
@@ -138,6 +155,13 @@ function Menu({ say }: { say: Message }) {
     }, 30000)
     return () => clearInterval(poll)
   }, [])
+
+  function rollQuote() {
+    const pool = data?.quotes?.length ? data.quotes : FALLBACK_QUOTES
+    setQuote((prev) => pickRandomQuote(pool, prev))
+    setQuoteBump((n) => n + 1)
+  }
+
   function update(next: Pick[]) {
     setCart(next)
     save(key, next)
@@ -146,29 +170,62 @@ function Menu({ say }: { say: Message }) {
     setNonce(nextNonce)
     save(key + ':proof', nextNonce)
   }
+
+  function quickToggle(d: Dish) {
+    if (!data?.meal?.opened) {
+      setCurrent(d)
+      return
+    }
+    if (hasRequired(d)) {
+      setCurrent(d)
+      return
+    }
+    const exists = cart.find((x) => x.id === d.id)
+    if (exists) {
+      update(cart.filter((x) => x.id !== d.id))
+      say(`已移出「${d.name}」`)
+    } else {
+      update([...cart, { id: d.id, answers: {} }])
+      say(`已加入「${d.name}」，点卡片可加忌口`)
+      rollQuote()
+    }
+  }
+
   function go(n: number) {
     setTab(n)
     refresh()
     window.scrollTo(0, 0)
   }
+
   if (!data)
     return (
-      <div className="empty">
-        <Bear />
-        <h3>{error || '小馆开门中…'}</h3>
-        {error && <a href="/">看看常驻菜单</a>}
+      <div className="empty screen-empty">
+        <span className="panda-frame lg">
+          <Panda />
+        </span>
+        <h3>{error || '熊猫大酒楼开门中…'}</h3>
+        {error && (
+          <a className="soft" href="/">
+            看看常驻菜单
+          </a>
+        )}
       </div>
     )
+
   const { meal, counts, total, dishes, categories } = data
   const selected = (id: number) => cart.find((x) => x.id === id)
   const dish = (id: number) => dishes.find((x) => x.id === id)
+  const featured = dishes.filter((d) => d.featured)
+  const q = search.trim().toLowerCase()
   const visible = dishes.filter(
     (x) =>
       (!cat || x.category === cat) &&
       [x.name, x.intro, ...x.ingredients.map((v) => v.name)]
         .join(' ')
-        .includes(search.trim()),
+        .toLowerCase()
+        .includes(q),
   )
+
   async function submit() {
     if (busy || !meal?.opened || !cart.length) return
     setBusy(true)
@@ -203,6 +260,7 @@ function Menu({ say }: { say: Message }) {
       setNote('')
       setCheckout(false)
       setSuccess(true)
+      rollQuote()
       refresh()
     } catch (e) {
       setProblem((e as Error).message)
@@ -210,84 +268,195 @@ function Menu({ say }: { say: Message }) {
       setBusy(false)
     }
   }
+
+  function renderAction(d: Dish) {
+    const picked = selected(d.id)
+    if (!meal?.opened) return null
+    if (hasRequired(d)) {
+      return (
+        <button
+          type="button"
+          className={'btn-spec' + (picked ? ' picked' : '')}
+          onClick={(e) => {
+            e.stopPropagation()
+            setCurrent(d)
+          }}
+        >
+          {picked ? (
+            <>
+              <Check size={13} /> 已选
+            </>
+          ) : (
+            '选口味'
+          )}
+        </button>
+      )
+    }
+    return (
+      <button
+        type="button"
+        className={'btn-add' + (picked ? ' picked' : '')}
+        aria-label={(picked ? '移除' : '加入') + d.name}
+        onClick={(e) => {
+          e.stopPropagation()
+          quickToggle(d)
+        }}
+      >
+        {picked ? <Check size={15} /> : <Plus size={15} />}
+      </button>
+    )
+  }
+
   return (
     <>
-      <header className="top">
-        <div className="wrap line">
-          <button className="brand" onClick={() => go(0)}>
-            <Bear />
-            熊家小馆
-          </button>
-          <nav>
-            {tabs.map(([t, I], i) => (
-              <button
-                key={t}
-                className={i === tab ? 'on' : ''}
-                onClick={() => go(i)}
+      <header className="top guest-top">
+        <div className="wrap">
+          <div className="head-main">
+            <button
+              type="button"
+              className="brand-block"
+              onClick={rollQuote}
+              title="点熊猫换一句语录"
+            >
+              <span className="panda-frame">
+                <Panda wink={quoteBump % 4 === 3} />
+              </span>
+              <span className="brand-copy">
+                <b>熊猫大酒楼</b>
+              </span>
+            </button>
+
+            <div className="head-right">
+              <nav className="pill-nav" aria-label="主导航">
+                {(
+                  [
+                    [0, '菜单'],
+                    [1, '热门'],
+                    [2, '订单'],
+                  ] as const
+                ).map(([idx, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={tab === idx ? 'on' : ''}
+                    onClick={() => go(idx)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <a
+                className="manage-link guest-manage"
+                href="/admin"
+                title="厨房管理"
+                aria-label="厨房管理"
               >
-                <I />
-                {t}
-              </button>
-            ))}
-          </nav>
-          <a className="manage-link" href="/admin">
-            <ChefHat size={18} />
-            厨房管理
-          </a>
-        </div>
-      </header>
-      <main className="wrap guest">
-        <section className="hero">
-          <Kitchen />
-          <div className="intro">
-            <div className="event">
-              {meal ? (
-                <>
-                  <span className={meal.opened ? 'dot' : 'dot closed'} />
-                  {meal.title} · {meal.opened ? '点菜中' : '已截止'}
-                </>
-              ) : (
-                '熊家私房菜'
-              )}
+                <ChefHat size={15} />
+                <span>厨房</span>
+              </a>
             </div>
-            <h1>
-              今天，想吃<span>什么</span>？
-            </h1>
+          </div>
+
+          <div className="meal-meta-line">
             {meal ? (
-              <div className="date">
-                <Clock3 />
-                {when(meal.starts)}
-                <i />
-                <Users />
-                {meal.guests} 人
-              </div>
+              <>
+                <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
+                <span>
+                  {meal.title} · {when(meal.starts)} · {meal.guests}人
+                  {!meal.opened && ' · 已截止'}
+                </span>
+              </>
             ) : (
-              <p>随便逛逛，拿到邀请链接就能点菜啦</p>
+              <span>熊猫私房菜 · 拿到邀请链接就能点菜</span>
             )}
           </div>
-        </section>
+
+          <button
+            type="button"
+            className="panda-bubble"
+            onClick={rollQuote}
+            aria-label="切换熊猫大厨随机语录"
+          >
+            <span className="bubble-text" key={quoteBump}>
+              {quote || FALLBACK_QUOTES[0]}
+            </span>
+            <span className="bubble-swap">
+              <RefreshCw size={12} />
+              换一句
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <main className="wrap guest">
         {error && <p role="alert">{error}</p>}
+
         {tab === 0 && (
           <>
+            {!cat && !q && featured.length > 0 && (
+              <section className="featured-block">
+                <div className="sec-head">
+                  <h2>
+                    <Star size={15} fill="currentColor" /> 主厨招牌推荐
+                  </h2>
+                  <span>横滑挑挑看</span>
+                </div>
+                <div className="featured-strip">
+                  {featured.map((d) => {
+                    const picked = selected(d.id)
+                    const count = counts.find((x) => x.id === d.id)?.count || 0
+                    return (
+                      <div
+                        className={'feat-card' + (picked ? ' picked' : '')}
+                        key={d.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setCurrent(d)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setCurrent(d)
+                          }
+                        }}
+                      >
+                        <div className="feat-art">
+                          <Art {...d} />
+                          <span className="must-badge">
+                            <Star size={10} fill="currentColor" /> 必点
+                          </span>
+                        </div>
+                        <div className="feat-body">
+                          <div className="feat-meta">
+                            <b>{d.name}</b>
+                            <small>
+                              <Heart size={11} fill="currentColor" />{' '}
+                              {count ? `${count}人想吃` : d.intro || '招牌拿手'}
+                            </small>
+                          </div>
+                          {renderAction(d)}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
+
             <div className="filters">
               <div className="strip">
-                {[{ id: 0, name: '全部' }, ...categories].map((c) => {
-                  const Icon =
-                    c.id === 0 ? LayoutGrid : catIcons[c.name] || CookingPot
-                  return (
-                    <button
-                      key={c.id}
-                      aria-pressed={cat === c.id}
-                      onClick={() => setCat(c.id)}
-                    >
-                      <Icon />
-                      {c.name}
-                    </button>
-                  )
-                })}
+                {[{ id: 0, name: '全部' }, ...categories].map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={cat === c.id}
+                    onClick={() => setCat(c.id)}
+                  >
+                    {c.name}
+                  </button>
+                ))}
               </div>
               <label className="search">
-                <Search />
+                <Search size={16} />
                 <input
                   type="search"
                   placeholder="搜菜名或食材"
@@ -297,121 +466,159 @@ function Menu({ say }: { say: Message }) {
                 />
               </label>
             </div>
-            <div className="line listtitle">
-              <h2>
-                {categories.find((c) => c.id === cat)?.name || '全部菜品'}{' '}
-                <small>{visible.length} 道</small>
-              </h2>
-              {!!meal && (
-                <button className="link" onClick={() => go(1)}>
-                  <Users /> {total ? total + ' 份点菜单' : '看看大家点了啥'}
-                  <ChevronRight />
-                </button>
-              )}
-            </div>
-            <div className="cards">
+
+            <div className="dish-list">
               {visible.map((d) => {
-                const count = counts.find((x) => x.id === d.id)?.count
+                const picked = selected(d.id)
+                const count = counts.find((x) => x.id === d.id)?.count || 0
+                const chosenText = picked ? shortAnswers(picked) : ''
                 return (
-                  <button
-                    className="card"
+                  <div
+                    className={'dish-row' + (picked ? ' picked' : '')}
                     key={d.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setCurrent(d)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setCurrent(d)
+                      }
+                    }}
                   >
-                    <Art {...d} />
-                    {d.featured && (
-                      <span className="badge">
-                        <Star size={13} fill="currentColor" />
-                        招牌
-                      </span>
-                    )}
-                    <div className="card-info">
-                      <div>
+                    <div className="dish-thumb">
+                      <Art {...d} />
+                    </div>
+                    <div className="dish-body">
+                      <div className="dish-top">
                         <h3>{d.name}</h3>
-                        <p>
-                          {count ? (
-                            <>
-                              <Heart fill="currentColor" /> {count} 人想吃
-                            </>
-                          ) : (
-                            d.intro || '今日家常菜'
-                          )}
-                        </p>
+                        {d.featured && (
+                          <span className="tag-star">
+                            <Star size={10} fill="currentColor" /> 招牌
+                          </span>
+                        )}
+                        {hasSpicyOption(d) && (
+                          <span className="tag-spicy">
+                            <Flame size={10} fill="currentColor" /> 辣度可选
+                          </span>
+                        )}
                       </div>
-                      {meal?.opened ? (
-                        <span
-                          className={'add' + (selected(d.id) ? ' picked' : '')}
-                        >
-                          {selected(d.id) ? <Check /> : <Plus />}
-                        </span>
-                      ) : (
-                        <ChevronRight />
+                      <p className="dish-desc">{d.intro || '今日拿手家常菜'}</p>
+                      <div className="dish-meta">
+                        {count > 0 && (
+                          <span className="meta-heart">
+                            <Heart size={11} fill="currentColor" /> {count}人想吃
+                          </span>
+                        )}
+                        {d.ingredients.length > 0 && (
+                          <span className="meta-ings">
+                            {d.ingredients
+                              .slice(0, 3)
+                              .map((i) => i.name)
+                              .join('、')}
+                          </span>
+                        )}
+                      </div>
+                      {chosenText && (
+                        <div className="chosen-pill">已选：{chosenText}</div>
                       )}
                     </div>
-                  </button>
+                    <div className="dish-action">{renderAction(d)}</div>
+                  </div>
                 )
               })}
             </div>
+
             {!visible.length && (
-              <div className="empty">
-                暂时没有找到菜品{' '}
+              <div className="empty panel">
+                暂时没有找到菜品
                 <button
-                  className="link"
+                  type="button"
+                  className="soft"
                   onClick={() => {
                     setCat(0)
                     setSearch('')
                   }}
                 >
-                  查看全部
+                  查看全部菜品
                 </button>
               </div>
             )}
           </>
         )}
+
         {tab === 1 && (
           <section className="panel panel-tab">
-            <h2>
-              大家想吃 <small>{total} 份点菜单</small>
-            </h2>
+            <div className="line">
+              <h2>
+                大家想吃 <small>{total} 份点菜单</small>
+              </h2>
+            </div>
             <p className="muted">
-              只展示本次饭局已提交的菜品，昵称和留言仅厨师可见。
+              只展示本次饭局已提交的热度汇总，昵称和留言仅主厨可见。右侧可一键跟单。
             </p>
-            {counts.map((c, i) => (
-              <button
-                className="row"
-                key={c.id}
-                disabled={!dish(c.id)}
-                onClick={() => setCurrent(dish(c.id))}
-              >
-                <strong className="rank">
-                  {String(i + 1).padStart(2, '0')}
-                </strong>
-                <div className="mini">
-                  <Art {...dish(c.id)} />
-                </div>
-                <b>{c.name}</b>
-                <span className="spacer" />
-                <Heart size={16} />
-                {c.count} 人想吃
-              </button>
-            ))}
+            <div className="rank-list">
+              {counts.map((c, i) => {
+                const target = dish(c.id)
+                const picked = !!selected(c.id)
+                return (
+                  <div className="rank-row" key={c.id}>
+                    <strong className={'rank-num' + (i < 3 ? ' top' : '')}>
+                      {String(i + 1).padStart(2, '0')}
+                    </strong>
+                    <div
+                      className="mini"
+                      onClick={() => target && setCurrent(target)}
+                    >
+                      <Art {...target} />
+                    </div>
+                    <div
+                      className="rank-copy"
+                      onClick={() => target && setCurrent(target)}
+                    >
+                      <b>{c.name}</b>
+                      <small>
+                        <Heart size={11} fill="currentColor" /> {c.count} 人想吃
+                      </small>
+                    </div>
+                    {meal?.opened && target && (
+                      <button
+                        type="button"
+                        className={'btn-spec' + (picked ? ' picked' : '')}
+                        onClick={() => quickToggle(target)}
+                      >
+                        {picked ? (
+                          <>
+                            <Check size={12} /> 已跟
+                          </>
+                        ) : (
+                          '+ 我也要'
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
             {!counts.length && (
               <div className="empty">
                 <CookingPot />
-                还没有人点菜
+                还没有人点菜，快来抢个沙发
               </div>
             )}
-            <button className="soft" onClick={() => go(0)}>
+            <button type="button" className="soft" onClick={() => go(0)}>
               回菜单看看
             </button>
           </section>
         )}
+
         {tab === 2 && (
           <section className="panel-tab">
             <div className="line">
-              <h2>我的订单</h2>
+              <h2>我的本机订单</h2>
               {!!orders.length && (
                 <button
+                  type="button"
                   className="link"
                   onClick={() => {
                     if (
@@ -433,10 +640,10 @@ function Menu({ say }: { say: Message }) {
               <OrderView key={r.id} r={r} />
             ))}
             {!orders.length && (
-              <div className="empty">
+              <div className="empty panel">
                 <ClipboardList />
                 暂无本机记录
-                <button className="soft" onClick={() => go(0)}>
+                <button type="button" className="soft" onClick={() => go(0)}>
                   去看看菜单
                 </button>
               </div>
@@ -444,23 +651,37 @@ function Menu({ say }: { say: Message }) {
           </section>
         )}
       </main>
+
       {meal?.opened && tab !== 2 && (
         <div className="dock">
-          <button className="basket" onClick={() => setCheckout(true)}>
-            <span className="bag">
-              <ShoppingBag />
-              <b>{cart.length}</b>
-            </span>
-            <strong>
-              {cart.length ? '已选 ' + cart.length + ' 道菜' : '还没选菜'}
-            </strong>
-            <span className="spacer" />
-            <span className="checkout">
-              选好了 <ArrowRight size={18} />
-            </span>
-          </button>
+          <div className="basket">
+            <button
+              type="button"
+              className="basket-left"
+              onClick={() => setCheckout(true)}
+            >
+              <span className="bag-badge">{cart.length}</span>
+              <span className="basket-copy">
+                <b>
+                  {cart.length
+                    ? `点菜单已有 ${cart.length} 道`
+                    : '还没选菜呀'}
+                </b>
+                <small>熊猫大厨等你下单</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="checkout-btn"
+              disabled={!cart.length}
+              onClick={() => setCheckout(true)}
+            >
+              去提交
+            </button>
+          </div>
         </div>
       )}
+
       {current && (
         <Customize
           dish={current}
@@ -472,10 +693,14 @@ function Menu({ say }: { say: Message }) {
             if (v) next.push(v)
             update(next)
             setCurrent(undefined)
-            if (!checkout) say(v ? '已加入本次点菜单' : '已移除')
+            if (!checkout) {
+              say(v ? `已加入「${current.name}」` : `已移出「${current.name}」`)
+              if (v) rollQuote()
+            }
           }}
         />
       )}
+
       {checkout && !current && (
         <Sheet title="我的点菜单" close={() => !busy && setCheckout(false)}>
           {!cart.length ? (
@@ -483,6 +708,7 @@ function Menu({ say }: { say: Message }) {
               <ShoppingBag />
               还没选菜，先去看看吧
               <button
+                type="button"
                 className="soft"
                 onClick={() => {
                   setCheckout(false)
@@ -498,6 +724,7 @@ function Menu({ say }: { say: Message }) {
                 {cart.map((x) => (
                   <div className="row" key={x.id}>
                     <button
+                      type="button"
                       className="editline"
                       disabled={!dish(x.id)}
                       onClick={() => setCurrent(dish(x.id))}
@@ -511,6 +738,7 @@ function Menu({ say }: { say: Message }) {
                       </div>
                     </button>
                     <button
+                      type="button"
                       className="icon"
                       aria-label="移除"
                       onClick={() => update(cart.filter((a) => a.id !== x.id))}
@@ -529,9 +757,9 @@ function Menu({ say }: { say: Message }) {
                   />
                 </label>
                 <label>
-                  给厨师留言 <small>选填</small>
+                  给大厨留言 <small>选填</small>
                   <textarea
-                    placeholder="有什么忌口，或想说的话？"
+                    placeholder="有什么忌口，或想夸夸熊猫大厨？"
                     maxLength={300}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -541,6 +769,7 @@ function Menu({ say }: { say: Message }) {
               </div>
               <footer>
                 <button
+                  type="button"
                   className="primary wide"
                   disabled={busy || !meal?.opened}
                   onClick={submit}
@@ -548,7 +777,7 @@ function Menu({ say }: { say: Message }) {
                   {busy
                     ? '提交中…'
                     : meal?.opened
-                      ? '提交给厨师'
+                      ? `提交给熊猫大厨（${cart.length} 道菜）`
                       : '已截止点菜'}
                 </button>
               </footer>
@@ -556,13 +785,17 @@ function Menu({ say }: { say: Message }) {
           )}
         </Sheet>
       )}
+
       {success && (
         <Sheet title="点菜成功" close={() => setSuccess(false)}>
           <div className="empty">
-            <Bear wink />
+            <span className="panda-frame lg">
+              <Panda wink />
+            </span>
             <h2>收到，等着开饭吧！</h2>
-            <p>这份点菜单已经送到厨房。</p>
+            <p>这份点菜单已经送到熊猫大酒楼厨房。</p>
             <button
+              type="button"
               className="primary"
               onClick={() => {
                 setSuccess(false)
@@ -577,11 +810,7 @@ function Menu({ say }: { say: Message }) {
     </>
   )
 }
-function labels(item: Pick) {
-  return Object.entries(item.answers)
-    .filter(([, v]) => v.length)
-    .map(([k, v]) => k + '：' + v.join('、'))
-}
+
 function Customize({
   dish: d,
   item,
@@ -613,8 +842,8 @@ function Customize({
         )}
         {enabled &&
           d.options.map((o) => {
-            const v = answers[o.name] || [],
-              change = (a: string[]) => set({ ...answers, [o.name]: a })
+            const v = answers[o.name] || []
+            const change = (a: string[]) => set({ ...answers, [o.name]: a })
             return (
               <div className="option" key={o.name}>
                 <b>{o.name}</b>{' '}
@@ -624,7 +853,7 @@ function Customize({
                 </small>
                 {o.kind === 'text' ? (
                   <input
-                    placeholder="可以告诉厨师你的偏好"
+                    placeholder="可以告诉大厨你的偏好"
                     maxLength={120}
                     value={v[0] || ''}
                     onChange={(e) =>
@@ -635,6 +864,7 @@ function Customize({
                   <div className="chips">
                     {o.values.map((a) => (
                       <button
+                        type="button"
                         key={a}
                         aria-pressed={v.includes(a)}
                         onClick={() =>
@@ -659,11 +889,12 @@ function Customize({
       {enabled && (
         <footer>
           {item && (
-            <button className="soft" onClick={() => done()}>
+            <button type="button" className="soft" onClick={() => done()}>
               移除
             </button>
           )}
           <button
+            type="button"
             className="primary grow"
             disabled={incomplete}
             onClick={() => done({ id: d.id, answers })}
@@ -675,4 +906,5 @@ function Customize({
     </Sheet>
   )
 }
+
 createRoot(document.getElementById('root')!).render(<App />)

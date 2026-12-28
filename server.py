@@ -1,4 +1,4 @@
-"""Bear Family Menu. Run one worker per data directory."""
+"""Panda Grand Hotel Menu. Run one worker per data directory."""
 
 import hashlib
 import hmac
@@ -24,6 +24,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 import storage
+import pantry
+import quotes
+from bundle import download_archive
 from seed import seed
 
 ROOT = Path(__file__).resolve().parent
@@ -70,6 +73,8 @@ def init():
             """
         CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE);
         CREATE TABLE IF NOT EXISTS dishes(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS ingredients(id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL, unit TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meals(id INTEGER PRIMARY KEY, token TEXT UNIQUE, title TEXT,
           starts TEXT, guests INTEGER, opened INTEGER DEFAULT 1, plan TEXT, shopping TEXT DEFAULT '[]');
         CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, meal INTEGER, proof TEXT,
@@ -77,6 +82,8 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER);
         CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, order_id INTEGER,
           status TEXT, attempts INTEGER DEFAULT 0, due INTEGER);
+        CREATE TABLE IF NOT EXISTS quotes(id INTEGER PRIMARY KEY AUTOINCREMENT,
+          text TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         """
         )
         if c.execute("PRAGMA user_version").fetchone()[0] == 0:
@@ -84,13 +91,19 @@ def init():
             if not DEMO:
                 c.execute("DELETE FROM meals")
             c.execute("PRAGMA user_version=1")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 1:
+            pantry.migrate(c)
+            c.execute("PRAGMA user_version=2")
+        if c.execute("PRAGMA user_version").fetchone()[0] == 2:
+            quotes.migrate(c)
+            c.execute("PRAGMA user_version=3")
 
 
 def deliver(row):
     msg = EmailMessage()
     msg["From"] = os.getenv("MAIL_FROM") or os.environ["SMTP_USER"]
     msg["To"] = os.environ["MAIL_TO"]
-    msg["Subject"] = f"熊家小馆 · 收到点菜单 #{row['order_id']}"
+    msg["Subject"] = f"熊猫大酒楼 · 收到点菜单 #{row['order_id']}"
     lines = [row["title"], row["starts"].replace("T", " "), row["name"] or "匿名客人"]
     for item in json.loads(row["items"]):
         lines.append(item["name"] + "  " + "；".join(item["choices"]))
@@ -195,6 +208,7 @@ class Model(BaseModel):
 
 
 class Ingredient(Model):
+    id: Optional[int] = Field(None, gt=0)
     name: str = Field(min_length=1, max_length=32)
     amount: Optional[float] = Field(None, gt=0, le=100000)
     unit: str = Field("", max_length=10)
@@ -248,7 +262,7 @@ def by_id(c, table, ident):
     return row
 
 
-def menu(c, admin=False):
+def menu(c, admin=False, urls=True):
     dishes = []
     for row in c.execute("SELECT * FROM dishes ORDER BY id"):
         dish = json.loads(row["data"])
@@ -256,7 +270,10 @@ def menu(c, admin=False):
             if not dish["active"]:
                 continue
             dish.pop("memo", None)
-        dishes.append(dict(**dish, id=row["id"], url=storage.url(dish["image"])))
+        dish["id"] = row["id"]
+        if urls:
+            dish["url"] = storage.url(dish["image"])
+        dishes.append(dish)
     return dict(
         categories=[dict(x) for x in c.execute("SELECT * FROM categories ORDER BY id")],
         dishes=dishes,
@@ -275,10 +292,11 @@ def meal_by_token(c, token):
 def browse(token: str = ""):
     with db() as c:
         data = menu(c)
+        active_quotes = quotes.list_active(c)
         if not token and DEMO:
             token = "demo"
         if not token:
-            return dict(**data, meal=None, counts=[], total=0)
+            return dict(**data, quotes=active_quotes, meal=None, counts=[], total=0)
         m = meal_by_token(c, token)
         counts = {}
         total = 0
@@ -289,6 +307,7 @@ def browse(token: str = ""):
                 counter["count"] += 1
         return dict(
             **data,
+            quotes=active_quotes,
             meal={k: m[k] for k in ("token", "title", "starts", "guests", "opened")},
             counts=sorted(counts.values(), key=lambda x: -x["count"]),
             total=total,
@@ -392,27 +411,78 @@ def logout(request: Request, response: Response):
 @manage.get("/data")
 def dashboard():
     with db() as c:
-        meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY starts DESC")]
-        for m in meals:
-            m["plan"] = json.loads(m["plan"] or "[]")
-            m["shopping"] = json.loads(m["shopping"])
-            rows = c.execute(
-                """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
-                JOIN notifications n ON o.id=n.order_id WHERE o.meal=? ORDER BY o.id DESC""",
-                (m["id"],),
-            )
-            m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
-        return dict(**menu(c, True), meals=meals, mail=MAIL, tos=bool(storage.client))
+        return dict(**business_data(c, True), mail=MAIL, tos=bool(storage.client))
+
+
+def business_data(c, live=False):
+    catalog = menu(c, True, urls=live)
+    meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY starts DESC")]
+    for m in meals:
+        if not live:
+            m.pop("token")
+        m["plan"] = json.loads(m["plan"] or "[]")
+        m["shopping"] = json.loads(m["shopping"])
+        rows = c.execute(
+            """SELECT o.id,o.name,o.note,o.items,o.updated,n.status FROM orders o
+            LEFT JOIN notifications n ON o.id=n.order_id WHERE o.meal=? ORDER BY o.id DESC""",
+            (m["id"],),
+        )
+        m["orders"] = [dict(dict(r), items=json.loads(r["items"])) for r in rows]
+    if not live:
+        catalog["notifications"] = [dict(row) for row in c.execute("SELECT * FROM notifications")]
+    return dict(
+        **catalog,
+        meals=meals,
+        ingredients=pantry.list_items(c, catalog["dishes"]),
+        quotes=quotes.list_all(c),
+    )
 
 
 @manage.get("/export")
 def export():
-    data = dashboard()
-    for d in data["dishes"]:
-        d.pop("url")
-    for m in data["meals"]:
-        m.pop("token")
+    with db() as c:
+        data = business_data(c)
     return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="menu.json"'})
+
+
+@manage.get("/export.zip")
+def full_export():
+    return download_archive(DATA, business_data)
+
+
+class PantryItem(Named):
+    unit: str = Field("", max_length=10)
+
+
+@manage.post("/ingredients/{ident}")
+def save_ingredient(ident: int, value: PantryItem):
+    with db(True) as c:
+        return pantry.save(c, ident, value.name, value.unit)
+
+
+@manage.delete("/ingredients/{ident}")
+def remove_ingredient(ident: int):
+    with db(True) as c:
+        pantry.remove(c, ident)
+    return {"ok": True}
+
+
+class QuoteBody(Model):
+    text: str = Field(min_length=1, max_length=120)
+    active: bool = True
+
+
+@manage.post("/quotes/{ident}")
+def save_quote(ident: int, value: QuoteBody):
+    with db(True) as c:
+        return quotes.save(c, ident, value.text, value.active)
+
+
+@manage.delete("/quotes/{ident}")
+def remove_quote(ident: int):
+    with db(True) as c:
+        quotes.remove(c, ident)
+    return {"ok": True}
 
 
 @manage.post("/categories/{ident}")
@@ -462,6 +532,10 @@ def save_dish(ident: int, value: Dish):
         )
     with db(True) as c:
         by_id(c, "categories", value.category)
+        for item in value.ingredients:
+            item.id, item.name = pantry.resolve(c, item.model_dump())
+        pairs = {(i.id, i.unit.lower()) for i in value.ingredients}
+        check(len(pairs) == len(value.ingredients), "同一食材和单位请合并用量")
         if ident:
             by_id(c, "dishes", ident)
             c.execute("UPDATE dishes SET data=? WHERE id=?", (value.model_dump_json(), ident))

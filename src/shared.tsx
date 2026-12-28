@@ -6,7 +6,19 @@ export type Option = {
   required: boolean
   values: string[]
 }
+export type PantryItem = {
+  id: number
+  name: string
+  unit: string
+  dishes: string[]
+}
+export type Quote = {
+  id: number
+  text: string
+  active: boolean
+}
 export type Ingredient = {
+  id?: number
   name: string
   amount: number | null
   unit: string
@@ -39,6 +51,7 @@ export type Catalog = {
   dishes: Dish[]
 }
 export type GuestData = Catalog & {
+  quotes?: string[]
   meal: Meal | null
   counts: { id: number; count: number; name: string }[]
   total: number
@@ -59,6 +72,8 @@ export type Party = Meal & {
   plan: { id: number; name: string; servings: number }[]
 }
 export type Dashboard = Catalog & {
+  ingredients: PantryItem[]
+  quotes: Quote[]
   meals: Party[]
   mail: boolean
   tos: boolean

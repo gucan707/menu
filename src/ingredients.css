@@ -1,0 +1,118 @@
+.admin .toolbar .strip button {
+  transition: transform 0.14s ease;
+}
+
+.recipe-pick {
+  margin: 18px 0 12px;
+  padding-top: 10px;
+  border-top: 1.5px dashed var(--line);
+}
+
+.findfood {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  background: var(--card);
+  border: 1.5px solid var(--stroke);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+.findfood:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(224, 103, 50, 0.14);
+}
+
+.findfood input[type='search']:not([type='checkbox']) {
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  min-height: 40px;
+  color: var(--ink);
+  background: transparent;
+}
+
+.pick-results {
+  margin: 8px 0 14px;
+}
+
+.pick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 185px;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.pick-chips button {
+  background: var(--card);
+  border: 1.5px solid var(--stroke);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 34px;
+  border-radius: 10px;
+  padding: 5px 11px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.pick-chips button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pick-chips button[aria-pressed='true'] {
+  background: var(--matcha-soft);
+  color: var(--matcha);
+  border-color: rgba(91, 138, 91, 0.45);
+  opacity: 1;
+}
+
+.pick-chips button.new-ingredient {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  border-style: dashed;
+  border-color: var(--brand);
+}
+
+.amounts > div {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(70px, 1.25fr) minmax(59px, 1fr) minmax(
+      62px,
+      1fr
+    ) 34px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.amounts input:not([type='checkbox']) {
+  margin: 4px 0;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+
+.amounts .icon {
+  width: 34px;
+  height: 34px;
+}
+
+.amounts b small {
+  margin-left: 4px;
+  color: var(--brand);
+}
+
+@media (max-width: 480px) {
+  .admin .toolbar .strip {
+    gap: 6px;
+  }
+  .admin .toolbar .strip button {
+    font-size: 13px;
+    padding-inline: 13px;
+    height: 33px;
+  }
+}
