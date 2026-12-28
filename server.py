@@ -11,7 +11,7 @@ import ssl
 import threading
 import time
 from collections import defaultdict, deque
-from contextlib import contextmanager, asynccontextmanager
+from contextlib import contextmanager, asynccontextmanager, ExitStack
 from datetime import datetime
 from decimal import Decimal
 from email.message import EmailMessage
@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 import storage
+from operations import Operations, local_control
 import pantry
 import quotes
 from bundle import download_archive
@@ -62,9 +63,10 @@ def db(write=False):
 
 
 def init():
-    if not DEMO and (len(PASSWORD) < 12 or not ORIGIN.startswith("https://")):
+    managed_only = not PASSWORD and os.getenv("MENU_CONTROL_SOCKET")
+    if not DEMO and (not ORIGIN.startswith("https://") or not (managed_only or len(PASSWORD) >= 12)):
         raise RuntimeError(
-            "Set MENU_PASSWORD (12+ characters) and HTTPS MENU_ORIGIN, or MENU_DEMO=1 on localhost."
+            "Set HTTPS MENU_ORIGIN and MENU_PASSWORD (12+ characters) or MENU_CONTROL_SOCKET."
         )
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     (DATA / "pictures").mkdir(exist_ok=True)
@@ -155,10 +157,20 @@ def worker(stop):
 async def lifespan(_):
     init()
     stop = threading.Event()
-    if MAIL:
-        threading.Thread(target=worker, args=(stop,), daemon=True).start()
-    yield
-    stop.set()
+    ops = Operations(DATA, business_data, ORIGIN)
+    app.state.ops = ops
+    with ExitStack() as stack:
+        path = os.getenv("MENU_CONTROL_SOCKET")
+        if path:
+            stack.enter_context(local_control(path, ops))
+        if MAIL:
+            threading.Thread(target=worker, args=(stop,), daemon=True).start()
+        if ops.store:
+            threading.Thread(target=ops.scheduler, args=(stop,), daemon=True).start()
+        try:
+            yield
+        finally:
+            stop.set()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -168,6 +180,13 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 async def protect(request: Request, call_next):
     if DEMO and request.url.hostname not in ("localhost", "127.0.0.1", "testserver"):
         return Response(status_code=403)
+    ops = request.app.state.ops
+    if not ops.allowed(request.client.host if request.client else ""):
+        message = "菜单维护中，请稍后再来。" if ops.mode == "maintenance" else "菜单已下线。"
+        headers = {"Cache-Control": "no-store"}
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": message}, status_code=503, headers=headers)
+        return Response(message, status_code=503, media_type="text/plain", headers=headers)
     if request.method not in ("GET", "HEAD"):
         origin = request.headers.get("origin")
         allowed = (
@@ -381,7 +400,7 @@ def admin(request: Request):
 
 @app.get("/api/session")
 def session(request: Request):
-    return dict(admin=logged_in(request), demo=DEMO)
+    return dict(admin=logged_in(request), demo=DEMO and not request.app.state.ops.managed)
 
 
 class Login(BaseModel):
@@ -391,11 +410,13 @@ class Login(BaseModel):
 @app.post("/api/login")
 def login(data: Login, request: Request, response: Response):
     throttle(request, "login", 8)
-    check(DEMO or hmac.compare_digest(data.password.encode(), PASSWORD.encode()), "密码错误", 401)
-    sid = secrets.token_hex(32)
-    with db(True) as c:
-        c.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
-        c.execute("INSERT INTO sessions VALUES (?,?)", (digest(sid), time.time() + 86400))
+    ops = request.app.state.ops
+    with ops.auth_lock:
+        check(ops.verify(data.password, PASSWORD, DEMO), "密码错误", 401)
+        sid = secrets.token_hex(32)
+        with db(True) as c:
+            c.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+            c.execute("INSERT INTO sessions VALUES (?,?)", (digest(sid), time.time() + 86400))
     response.set_cookie(
         COOKIE, sid, max_age=86400, secure=not DEMO, httponly=True, samesite="strict"
     )
@@ -709,5 +730,16 @@ if (ROOT / "dist").is_dir():
 @app.get("/")
 @app.get("/admin")
 @app.get("/i/{invite}")
-def page():
-    return FileResponse(ROOT / "dist/index.html")
+def page(request: Request):
+    response = FileResponse(ROOT / "dist/index.html", headers={"Cache-Control": "no-store"})
+    if request.url.path != "/admin":
+        cookie = "menu_visit" if DEMO else "__Host-menu-visit"
+        old = request.cookies.get(cookie, "")
+        try:
+            visitor = request.app.state.ops.visit(old)
+            if old != visitor:
+                response.set_cookie(cookie, visitor, max_age=30 * 86400, secure=not DEMO,
+                                    httponly=True, samesite="lax")
+        except sqlite3.Error:
+            pass  # Counters should not prevent guests opening the menu.
+    return response

@@ -1,0 +1,55 @@
+name: 部署菜单
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: menu-production
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run build
+      - run: node --experimental-strip-types --test tests/meal-preferences.test.mjs
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: 发布经检查的 main 版本
+        env:
+          DEPLOY_KEY: ${{ secrets.MENU_SSH_KEY }}
+          DEPLOY_HOST: ${{ vars.MENU_SSH_HOST }}
+          HOST_KEY: ${{ vars.MENU_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -f "$tmp/key" "$tmp/known_hosts"; rmdir "$tmp"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$tmp/key"
+          unset DEPLOY_KEY
+          printf '%s %s\n' "$DEPLOY_HOST" "$HOST_KEY" > "$tmp/known_hosts"
+          ssh -T -F /dev/null -i "$tmp/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o UserKnownHostsFile="$tmp/known_hosts" -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 -o ConnectionAttempts=2 \
+            "menudeploy@$DEPLOY_HOST" "deploy $GITHUB_SHA"
