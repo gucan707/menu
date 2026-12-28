@@ -26,6 +26,7 @@ import {
 import { Panda, Art } from './Art'
 import { IngredientPicker, Pantry, ExportButton } from './Ingredients'
 import { ShoppingList } from './ShoppingList'
+import { inSmallUnits, smallUnit } from './units'
 import { QuotesPanel } from './Quotes'
 import { Categories } from './DishBrowser'
 import { mealInfo } from './mealPreferences'
@@ -74,6 +75,10 @@ export default function Admin({ say }: { say: Message }) {
     [plan, setPlan] = useState(false)
   const get = async () => {
     const d = await api<Dashboard>('admin/data')
+    // Normalize editable recipes without rewriting saved meal snapshots.
+    for (const dish of d.dishes)
+      dish.ingredients = dish.ingredients.map(inSmallUnits)
+    for (const item of d.ingredients) item.unit = smallUnit(item.unit)
     setDash(d)
     return d
   }

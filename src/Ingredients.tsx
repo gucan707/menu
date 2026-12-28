@@ -17,7 +17,7 @@ import {
   type Message,
 } from './shared'
 import './ingredients.css'
-import { convertAmount, units } from './units'
+import { convertAmount, inSmallUnits, smallUnit, units } from './units'
 
 const normalize = (s: string) => s.trim().normalize('NFKC').toLowerCase()
 function UnitHints() {
@@ -78,12 +78,15 @@ export function IngredientPicker({
         return warn('「' + name + '」重复了，请合并用量或删除重复项')
       names.add(key)
       const item = items.find((x) => normalize(x.name) === key)
-      list.push({
+      const ingredient = inSmallUnits({
         id: item?.id,
         name: item?.name || name,
         amount,
         unit: parts?.[3] || item?.unit || '',
       })
+      if (ingredient.amount !== null && ingredient.amount > 100000)
+        return warn('「' + clean + '」换算后超过用量上限，请检查。')
+      list.push(ingredient)
     }
     if (!list.length || list.length + chosen.length > 50)
       return warn('请填写食材，每道菜最多 50 种')
@@ -398,7 +401,7 @@ export function Pantry({
     try {
       await api(
         'admin/ingredients/' + draft.id,
-        remove ? undefined : { name: draft.name, unit: draft.unit },
+        remove ? undefined : { name: draft.name, unit: smallUnit(draft.unit) },
         remove ? 'DELETE' : 'POST',
       )
       await reload()
@@ -485,6 +488,10 @@ export function Pantry({
                   maxLength={10}
                   placeholder="例如 克、个、片"
                   value={draft.unit}
+                  onBlur={() => {
+                    const unit = smallUnit(draft.unit)
+                    if (unit !== draft.unit) edit({ ...draft, unit })
+                  }}
                   onChange={(e) => edit({ ...draft, unit: e.target.value })}
                 />
               </label>
