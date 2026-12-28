@@ -65,6 +65,8 @@ ZIP 包含同一时刻的 SQLite 副本、业务数据 JSON、当前菜品引用
 | `SMTP_HOST`、`SMTP_USER`、`SMTP_PASSWORD`、`MAIL_TO` | 全部配置后发邮件通知，收件人固定。可选 `MAIL_FROM`、`SMTP_PORT`，使用隐式 TLS，默认 465 |
 | `TOS_BUCKET`、`TOS_REGION`、`TOS_ENDPOINT` | 启用 TOS，外网 Endpoint 只写主机名 |
 | `TOS_ACCESS_KEY`、`TOS_SECRET_KEY` | 仅后端使用；采用临时凭证时同时设置 `TOS_SESSION_TOKEN`，在过期前轮换并重启服务 |
+| `TOS_PUBLIC_BASE_URL` | 可选，公开菜图的 HTTPS 域名，指向桶根目录 |
+| `TOS_BACKUP_BUCKET`、`TOS_BACKUP_ACCESS_KEY`、`TOS_BACKUP_SECRET_KEY` | 可选，启用云备份。可与图片同桶，需单独的备份密钥，并禁止匿名读取 `backups/menu/`。详见[备份配置](docs/operations.md#自动备份) |
 
 ```sh
 .venv/bin/python -m uvicorn server:app --host 127.0.0.1 --port 8787 --no-access-log

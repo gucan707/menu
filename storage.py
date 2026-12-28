@@ -1,5 +1,6 @@
 """Use a separate TOS prefix. Browser uploads are staged, then copied to a fresh key."""
 
+import json
 import os
 import re
 import secrets
@@ -11,26 +12,42 @@ LIMIT = 5 * 1024 * 1024
 PREFIX = "apps/menu/"
 BUCKET = os.getenv("TOS_BUCKET", "")
 ENDPOINT = os.getenv("TOS_ENDPOINT", "")
-TOKEN = os.getenv("TOS_SESSION_TOKEN") or None
+
+
+def credentials(*, backup=False):
+    """Load a complete pair from systemd, or use the existing environment setup."""
+    directory = os.getenv("CREDENTIALS_DIRECTORY")
+    name = "menu-tos-backups" if backup else "menu-tos-images"
+    prefix = "TOS_BACKUP_" if backup else "TOS_"
+    if directory and (Path(directory) / name).exists():
+        data = json.loads((Path(directory) / name).read_bytes())
+        access, secret = data["access_key"], data["secret_key"]
+        token = data.get("session_token")
+    else:
+        access, secret = os.getenv(prefix + "ACCESS_KEY"), os.getenv(prefix + "SECRET_KEY")
+        token = os.getenv(prefix + "SESSION_TOKEN")
+    if not all(isinstance(value, str) and value.strip() for value in (access, secret)):
+        raise ValueError(f"Missing credentials for {name}")
+    return access, secret, token or None
 
 
 def connect():
     if not BUCKET:
-        return None
+        return None, None
     import tos
 
+    access, secret, token = credentials()
     return tos.TosClientV2(
-        os.environ["TOS_ACCESS_KEY"],
-        os.environ["TOS_SECRET_KEY"],
+        access, secret,
         ENDPOINT,
         os.environ["TOS_REGION"],
-        security_token=TOKEN,
+        security_token=token,
         connection_time=4,
         socket_timeout=10,
-    )
+    ), token
 
 
-client = connect()
+client, TOKEN = connect()
 
 
 def path(name):
@@ -45,11 +62,10 @@ def url(name):
     key = path(name)
     if not client:
         return "/pictures/" + name
-    from tos import HttpMethodType
-
-    return client.pre_signed_url(
-        HttpMethodType.Http_Method_Get, bucket=BUCKET, key=key, expires=3600
-    ).signed_url
+    base = os.getenv("TOS_PUBLIC_BASE_URL", "https://" + BUCKET + "." + ENDPOINT).rstrip("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", base):
+        raise ValueError("Expected an HTTPS origin for public images")
+    return base + "/" + key
 
 
 def ticket():
