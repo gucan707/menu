@@ -9,25 +9,24 @@ from unittest.mock import patch, Mock
 
 from fastapi.testclient import TestClient
 
-import server
-import storage
+from server import main, storage
 
 
 class PantryTests(unittest.TestCase):
     def setUp(self):
-        server.limits.clear()
+        main.limits.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for p in (
-            patch.object(server, "DATA", self.root),
-            patch.object(server, "DEMO", True),
-            patch.object(server, "MAIL", False),
+            patch.object(main, "DATA", self.root),
+            patch.object(main, "DEMO", True),
+            patch.object(main, "MAIL", False),
             patch.object(storage, "client", None),
         ):
             p.start()
             self.addCleanup(p.stop)
-        self.c = TestClient(server.app, headers={"origin": "http://testserver", "x-menu": "1"})
+        self.c = TestClient(main.app, headers={"origin": "http://testserver", "x-menu": "1"})
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
         self.assertEqual(self.c.get("/api/admin/export.zip").status_code, 401)
@@ -40,7 +39,7 @@ class PantryTests(unittest.TestCase):
         return self.c.get("/api/admin/data").json()
 
     def test_v1_migration_and_snapshots(self):
-        with server.db(True) as c:
+        with main.db(True) as c:
             c.execute("PRAGMA user_version=1")
             c.execute("DROP TABLE ingredients")
             for row in c.execute("SELECT * FROM dishes").fetchall():
@@ -48,8 +47,8 @@ class PantryTests(unittest.TestCase):
                 for item in d["ingredients"]:
                     item.pop("id")
                 c.execute("UPDATE dishes SET data=? WHERE id=?", (json.dumps(d), row["id"]))
-        server.init()
-        server.init()
+        main.init()
+        main.init()
         ribs = [i for i in self.data()["ingredients"] if i["name"] == "排骨"]
         self.assertEqual(len(ribs), 1)
         self.assertEqual(len(ribs[0]["dishes"]), 2)
@@ -99,6 +98,8 @@ class PantryTests(unittest.TestCase):
         r.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
             self.assertIsNone(archive.testzip())
+            art = Path(__file__).resolve().parents[1] / "src" / "Art.tsx"
+            self.assertEqual(archive.read("illustrations/Art.tsx"), art.read_bytes())
             self.assertEqual(archive.read("pictures/" + name), raw)
             snapshot = json.loads(archive.read("menu.json"))
             self.assertNotIn("token", snapshot["meals"][0])

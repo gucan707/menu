@@ -14,7 +14,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-import backups
+from . import backups
 
 DAY = 86400
 LOG = logging.getLogger("uvicorn.error")

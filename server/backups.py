@@ -9,8 +9,7 @@ from contextlib import closing, suppress
 from datetime import datetime, timezone
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
-import bundle
-import storage
+from . import bundle, storage
 
 PREFIX = "backups/menu/"
 PART = 8 * 1024 * 1024

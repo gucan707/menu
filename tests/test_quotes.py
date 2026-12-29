@@ -8,28 +8,26 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-import quotes
-import server
-import storage
+from server import main, quotes, storage
 
 HEADERS = {"origin": "http://testserver", "x-menu": "1"}
 
 
 class QuoteTests(unittest.TestCase):
     def setUp(self):
-        server.limits.clear()
+        main.limits.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for p in (
-            patch.object(server, "DATA", self.root),
-            patch.object(server, "DEMO", True),
-            patch.object(server, "MAIL", False),
+            patch.object(main, "DATA", self.root),
+            patch.object(main, "DEMO", True),
+            patch.object(main, "MAIL", False),
             patch.object(storage, "client", None),
         ):
             p.start()
             self.addCleanup(p.stop)
-        self.c = TestClient(server.app, headers=HEADERS)
+        self.c = TestClient(main.app, headers=HEADERS)
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
 
@@ -45,11 +43,11 @@ class QuoteTests(unittest.TestCase):
                 self.assertNotIn(ch, q)
 
         # Simulate upgrading from v2 database without quotes table
-        with server.db(True) as c:
+        with main.db(True) as c:
             c.execute("DROP TABLE quotes")
             c.execute("PRAGMA user_version=2")
-        server.init()
-        server.init()
+        main.init()
+        main.init()
         public_after = self.c.get("/api/menu").json()
         self.assertEqual(len(public_after["quotes"]), len(quotes.DEFAULT_QUOTES))
 

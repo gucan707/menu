@@ -9,8 +9,7 @@ from unittest.mock import Mock, patch
 
 import tos
 
-import backups
-import storage
+from server import backups, storage
 
 
 class TosTest(unittest.TestCase):
@@ -31,7 +30,7 @@ class TosTest(unittest.TestCase):
         read_data = Mock(return_value={"dishes": []})
         store.client = Mock()
         store.anonymous = Mock()
-        with patch("backups.write_archive") as archive:
+        with patch.object(backups, "write_archive") as archive:
             with self.assertRaises(PermissionError):
                 store.save(self.path, read_data, False)
             store.anonymous.get_object.side_effect = TimeoutError()

@@ -14,7 +14,8 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-import storage
+from . import storage
+from .paths import ROOT
 
 
 lock = threading.Lock()
@@ -77,7 +78,7 @@ def write_bundle(directory, dest, read_data, stamp):
                 ) from None
             archive.writestr("pictures/" + name, raw)
             images.append(dict(name=name, bytes=len(raw), sha256=sha256(raw).hexdigest()))
-        art = Path(__file__).parent / "src" / "Art.tsx"
+        art = ROOT / "src" / "Art.tsx"
         if art.is_file():
             archive.write(art, "illustrations/Art.tsx")
         manifest = dict(

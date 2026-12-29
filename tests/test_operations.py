@@ -12,10 +12,7 @@ from unittest.mock import Mock, patch
 
 import tos
 from fastapi.testclient import TestClient
-import backups
-import operations
-import server
-import storage
+from server import backups, main, operations, storage
 
 
 class OperationsTest(unittest.TestCase):
@@ -27,18 +24,18 @@ class OperationsTest(unittest.TestCase):
         for p in (
             patch.dict(os.environ, MENU_CONTROL_SOCKET=self.sock, MENU_VPN_CIDR="10.10.0.0/16",
                        TOS_BACKUP_BUCKET=""),
-            patch.object(server, "DATA", self.path),
-            patch.object(server, "DEMO", True),
-            patch.object(server, "MAIL", False),
+            patch.object(main, "DATA", self.path),
+            patch.object(main, "DEMO", True),
+            patch.object(main, "MAIL", False),
             patch.object(storage, "client", None),
         ):
             p.start()
             self.addCleanup(p.stop)
-        server.limits.clear()
-        self.c = TestClient(server.app, headers={"origin": "http://testserver", "x-menu": "1"})
+        main.limits.clear()
+        self.c = TestClient(main.app, headers={"origin": "http://testserver", "x-menu": "1"})
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
-        self.ops = server.app.state.ops
+        self.ops = main.app.state.ops
 
     def send(self, action, **fields):
         with socket.socket(socket.AF_UNIX) as channel:
@@ -49,7 +46,7 @@ class OperationsTest(unittest.TestCase):
                 return json.loads(f.readline())
 
     def restart(self):
-        return operations.Operations(self.path, server.business_data, "")
+        return operations.Operations(self.path, main.business_data, "")
 
     def test_offline_password_and_visits(self):
         self.assertEqual(self.c.get("/").status_code, 200)
@@ -81,7 +78,7 @@ class OperationsTest(unittest.TestCase):
         self.c.post("/api/login", json={"password": ""})
         self.c.post("/api/orders/demo", json={"proof":"1"*64,"items":[{"id":1}]})
         image = "a" * 32 + ".webp"
-        with server.db(True) as db:
+        with main.db(True) as db:
             dish = json.loads(db.execute("SELECT data FROM dishes WHERE id=1").fetchone()[0])
             dish["image"] = image
             db.execute("UPDATE dishes SET data=? WHERE id=1", (json.dumps(dish),))
@@ -112,12 +109,12 @@ class OperationsTest(unittest.TestCase):
         second = self.restart()
         second.store = self.ops.store
         due = second.summary()["backup"]["due"]
-        with patch("operations.time.time", return_value=due-1):
+        with patch.object(operations.time, "time", return_value=due-1):
             self.assertFalse(second.run_backup())
         self.send("schedule", enabled=True, days=15, images=True)
         raw = b"RIFF1234WEBPtest"
         (self.path/"pictures"/image).write_bytes(raw)
-        with patch("operations.time.time",return_value=due):
+        with patch.object(operations.time, "time", return_value=due):
             self.assertTrue(second.run_backup())
         with zipfile.ZipFile(io.BytesIO(client.put_object.call_args.kwargs["content"])) as archive:
             self.assertEqual(archive.read("pictures/"+image),raw)

@@ -5,26 +5,25 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-import server
-import storage
+from server import main, storage
 
 HEADERS = {"origin": "http://testserver", "x-menu": "1"}
 
 
 class MenuTest(unittest.TestCase):
     def setUp(self):
-        server.limits.clear()
+        main.limits.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for p in (
-            patch.object(server, "DATA", Path(tmp.name)),
-            patch.object(server, "DEMO", True),
-            patch.object(server, "MAIL", False),
+            patch.object(main, "DATA", Path(tmp.name)),
+            patch.object(main, "DEMO", True),
+            patch.object(main, "MAIL", False),
             patch.object(storage, "client", None),
         ):
             p.start()
             self.addCleanup(p.stop)
-        self.c = TestClient(server.app, headers=HEADERS)
+        self.c = TestClient(main.app, headers=HEADERS)
         self.c.__enter__()
         self.addCleanup(self.c.__exit__, None, None, None)
 
@@ -241,16 +240,16 @@ class MenuTest(unittest.TestCase):
 
     def test_notification_retried_after_commit(self):
         self.login()
-        with patch.object(server, "MAIL", True):
+        with patch.object(main, "MAIL", True):
             self.assertEqual(self.order().status_code, 200)
-        with patch.object(server, "deliver", side_effect=OSError):
-            server.mail_tick()
+        with patch.object(main, "deliver", side_effect=OSError):
+            main.mail_tick()
         self.assertEqual(self.data()["meals"][0]["orders"][0]["status"], "queued")
-        with server.db(True) as c:
+        with main.db(True) as c:
             c.execute("UPDATE notifications SET due=0")
-        with patch.object(server, "deliver") as deliver:
-            server.mail_tick()
-            server.mail_tick()
+        with patch.object(main, "deliver") as deliver:
+            main.mail_tick()
+            main.mail_tick()
             deliver.assert_called_once()
         self.assertEqual(self.data()["meals"][0]["orders"][0]["status"], "sent")
 
@@ -260,7 +259,7 @@ class MenuTest(unittest.TestCase):
         from datetime import datetime, timezone
 
         stamp = datetime(2026, 12, 29, 3, 30, tzinfo=timezone.utc).timestamp()
-        with patch("server.time.time", return_value=stamp):
+        with patch.object(main.time, "time", return_value=stamp):
             first = self.c.post("/api/orders", json=payload).json()
             second = self.c.post("/api/orders", json={"proof": "b"*64, "items": [{"id": 2}]}).json()
         self.assertEqual(first["title"], "12月29日 11:30")
@@ -304,7 +303,7 @@ class MenuTest(unittest.TestCase):
         self.assertFalse(joined["duplicate"])
         self.assertNotIn("token", joined)
         self.assertEqual(len({first["id"], new["id"], joined["id"]}), 3)
-        with server.db() as c:
+        with main.db() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 3)
 
     def test_direct_order_atomic_retry(self):
@@ -318,20 +317,20 @@ class MenuTest(unittest.TestCase):
             results = list(pool.map(lambda _: self.c.post("/api/orders", json=payload).json(), range(3)))
         self.assertEqual(len({row["token"] for row in results}), 1)
         self.assertEqual(sum(row["duplicate"] for row in results), 2)
-        with server.db() as c:
+        with main.db() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM meals").fetchone()[0], 2)
             self.assertEqual(c.execute("SELECT count(*) FROM orders").fetchone()[0], 1)
             self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 1)
 
     def test_live_mode_requires_admin_password_and_rejects_demo_invite(self):
         with tempfile.TemporaryDirectory() as path, patch.object(
-            server, "DATA", Path(path)
-        ), patch.object(server, "DEMO", False), patch.object(
-            server, "PASSWORD", "only-for-a-test"
+            main, "DATA", Path(path)
+        ), patch.object(main, "DEMO", False), patch.object(
+            main, "PASSWORD", "only-for-a-test"
         ), patch.object(
-            server, "ORIGIN", "https://menu.example"
+            main, "ORIGIN", "https://menu.example"
         ):
-            server.init()
+            main.init()
             self.assertIsNone(self.c.get("/api/menu").json()["meal"])
             self.assertEqual(self.c.get("/api/menu?token=demo").status_code, 404)
             self.assertEqual(

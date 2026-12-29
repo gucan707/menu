@@ -23,14 +23,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-import storage
-from operations import Operations, local_control
-import pantry
-import quotes
-from bundle import download_archive
-from seed import seed
+from . import pantry, quotes, storage
+from .bundle import download_archive
+from .operations import Operations, local_control
+from .paths import ROOT
+from .seed import seed
 
-ROOT = Path(__file__).resolve().parent
 PASSWORD = os.getenv("MENU_PASSWORD", "")
 ORIGIN = os.getenv("MENU_ORIGIN", "").rstrip("/")
 DEMO = os.getenv("MENU_DEMO") == "1" and not PASSWORD

@@ -93,16 +93,18 @@ ZIP 包含同一时刻的 SQLite 副本、业务数据 JSON、当前菜品引用
 
 ## 开发和检查
 
+前端在 `src/`，Python 后端在 `server/`，两端测试统一放在 `tests/`，截图和运维说明在 `docs/`。请从仓库根目录运行命令。`server:app` 由 [server/__init__.py](server/__init__.py) 导出，构建产物和默认数据仍在根目录的 `dist/` 和 `data/`。
+
 | 要改的部分 | 入口 |
 |---|---|
 | 访客选菜、购物袋、下单重试和回执 | [main.tsx](src/main.tsx)、[guestOrders.ts](src/guestOrders.ts) |
 | 菜品浏览和口味选项，访客与大厨共用 | [DishBrowser.tsx](src/DishBrowser.tsx) |
-| 厨房、菜品编辑和食材库 | [Admin.tsx](src/Admin.tsx)、[DishEditor.tsx](src/DishEditor.tsx)、[Ingredients.tsx](src/Ingredients.tsx)、[pantry.py](pantry.py) |
+| 厨房、菜品编辑和食材库 | [Admin.tsx](src/Admin.tsx)、[DishEditor.tsx](src/DishEditor.tsx)、[Ingredients.tsx](src/Ingredients.tsx)、[pantry.py](server/pantry.py) |
 | 拆分做法、忌口来源和采购 | [ChefMenu.tsx](src/ChefMenu.tsx)、[mealPreferences.ts](src/mealPreferences.ts)、[ShoppingList.tsx](src/ShoppingList.tsx) |
-| 请求校验、订单事务、数据库初始化和发信 | [server.py](server.py) |
-| 图片、手动导出、云备份和管理通道 | [storage.py](storage.py)、[bundle.py](bundle.py)、[backups.py](backups.py)、[operations.py](operations.py) |
+| 请求校验、订单事务、数据库初始化和发信 | [server/main.py](server/main.py) |
+| 图片、手动导出、云备份和管理通道 | [storage.py](server/storage.py)、[bundle.py](server/bundle.py)、[backups.py](server/backups.py)、[operations.py](server/operations.py) |
 
-前端热更新可在上述后端运行时另开终端执行 `npm run dev`。Vite 将 `/api` 和 `/pictures` 转发到本机 8787 端口。服务端和前端的选项结构分别在 `server.py` 和 `src/shared.tsx`。
+前端热更新可在上述后端运行时另开终端执行 `npm run dev`。Vite 将 `/api` 和 `/pictures` 转发到本机 8787 端口。服务端和前端的选项结构分别在 `server/main.py` 和 `src/shared.tsx`。
 
 ```sh
 source .venv/bin/activate
