@@ -1,0 +1,100 @@
+import type { api, Dish, GuestData, Receipt } from './shared'
+
+export type Pick = { id: number; answers: Record<string, string[]> }
+type Order = { items: Pick[]; name: string; note: string }
+type OrderResult = { id: number; token: string; title: string }
+const historyKey = 'bear-receipts'
+const historyLimit = 80
+
+function load<T>(name: string, defaultValue: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(name) ?? 'null') ?? defaultValue
+  } catch {
+    return defaultValue
+  }
+}
+
+function save(name: string, value: unknown) {
+  try {
+    localStorage.setItem(name, JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function proof() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
+    v.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
+export function labels(item: Pick) {
+  return Object.entries(item.answers)
+    .filter(([, v]) => v.length)
+    .map(([k, v]) => k + '：' + v.join('、'))
+}
+
+// Each invitation has its own cart. Keep the original keys for existing browsers.
+export function guestCart(invite: string) {
+  const key = 'bear-menu-v1:' + invite
+  const proofKey = key + ':proof'
+  return {
+    read() {
+      return {
+        items: load<Pick[]>(key, []),
+        proof: load<string>(proofKey, '') || proof(),
+      }
+    },
+    replace(items: Pick[]) {
+      const draft = { items, proof: proof() }
+      save(key, items)
+      save(proofKey, draft.proof)
+      return draft
+    },
+    async submit(
+      send: typeof api,
+      meal: GuestData['meal'],
+      payload: Order & { proof: string },
+    ): Promise<OrderResult> {
+      // Persist before sending so a retry after a lost response reuses the same order.
+      save(proofKey, payload.proof)
+      if (!meal) return send<OrderResult>('orders', payload)
+      const { id } = await send<{ id: number }>('orders/' + meal.token, payload)
+      return { id, token: meal.token, title: meal.title }
+    },
+  }
+}
+
+export function loadReceipts() {
+  return load<Receipt[]>(historyKey, [])
+}
+
+export function saveReceipts(orders: Receipt[]) {
+  return save(historyKey, orders)
+}
+
+export function withReceipt(
+  orders: Receipt[],
+  result: OrderResult,
+  order: Order,
+  dishes: Dish[],
+): Receipt[] {
+  const receipt: Receipt = {
+    id: result.id,
+    meal: result.title,
+    invite: result.token,
+    name: order.name,
+    note: order.note,
+    items: order.items.map((item) => ({
+      id: item.id,
+      name: dishes.find((d) => d.id === item.id)?.name || '已下架',
+      choices: labels(item),
+    })),
+    updated: Date.now() / 1000,
+  }
+  return [receipt, ...orders.filter((r) => r.id !== result.id)].slice(
+    0,
+    historyLimit,
+  )
+}

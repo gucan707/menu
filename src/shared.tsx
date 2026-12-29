@@ -53,7 +53,7 @@ export type Catalog = {
 }
 export type GuestData = Catalog & {
   quotes?: string[]
-  meal: Meal | null
+  meal: Omit<Meal, 'id'> | null
   counts: { id: number; count: number; name: string }[]
   total: number
 }

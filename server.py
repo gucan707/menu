@@ -357,61 +357,64 @@ def snapshot(dish, pick):
                 ingredients=dish["ingredients"])
 
 
+def validate_order(request: Request, order: Order):
+    throttle(request, "order", 12)
+    check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
+
+
+def record_order(c, meal_id, order: Order, proof, placed):
+    items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
+    ident = c.execute(
+        "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
+        (meal_id, proof, order.name, order.note, json.dumps(items), placed),
+    ).lastrowid
+    c.execute(
+        "INSERT INTO notifications(order_id,status,due) VALUES (?,?,0)",
+        (ident, "queued" if MAIL else "off"),
+    )
+    return ident
+
+
 @app.post("/api/orders")
 def start_meal(order: Order, request: Request):
-    return place_order(None, order, request)
+    validate_order(request, order)
+    # No meal ID exists on a first submission. Serialize retries across all tables
+    # and roll back the new meal with its order if any dish fails validation.
+    proof = "direct:" + digest(order.proof)
+    with db(True) as c:
+        past = c.execute(
+            """SELECT o.id,m.token,m.title FROM orders o JOIN meals m ON o.meal=m.id
+               WHERE o.proof=?""", (proof,)
+        ).fetchone()
+        if past:
+            return dict(past, duplicate=True)
+
+        placed = int(time.time())
+        local = datetime.fromtimestamp(placed, timezone(timedelta(hours=8)))
+        title = f"{local.month}月{local.day}日 {local:%H:%M}"
+        token = secrets.token_urlsafe(24)
+        meal_id = c.execute(
+            "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)", (token, title)
+        ).lastrowid
+        ident = record_order(c, meal_id, order, proof, placed)
+        return dict(id=ident, duplicate=False, token=token, title=title)
 
 
 @app.post("/api/orders/{token}")
 def submit(token: str, order: Order, request: Request):
-    return place_order(token, order, request)
-
-
-def place_order(token: Optional[str], order: Order, request: Request):
-    throttle(request, "order", 12)
-    check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
-    # BEGIN IMMEDIATE serializes retries. A new table has no meal ID yet, so
-    # deduplicate its opening order globally, separate from invitation orders.
+    validate_order(request, order)
+    proof = digest(order.proof)
     with db(True) as c:
-        proof = digest(order.proof)
-        if token is None:
-            proof = "direct:" + proof
-            past = c.execute(
-                """SELECT o.id,m.token,m.title FROM orders o JOIN meals m ON o.meal=m.id
-                   WHERE o.proof=?""", (proof,)
-            ).fetchone()
-            if past:
-                return dict(past, duplicate=True)
-        else:
-            meal = meal_by_token(c, token)
-            past = c.execute(
-                "SELECT id FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
-            ).fetchone()
-            if past:
-                return dict(id=past["id"], duplicate=True)
-            check(meal["opened"], "这顿饭已经截止点菜", 409)
-        items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
-        placed = int(time.time())
-        if token is None:
-            # Public title uses the same instant as the first order, not the guest's name.
-            local = datetime.fromtimestamp(placed, timezone(timedelta(hours=8)))
-            title = f"{local.month}月{local.day}日 {local:%H:%M}"
-            meal_id = c.execute(
-                "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)",
-                (secrets.token_urlsafe(24), title),
-            ).lastrowid
-            meal = by_id(c, "meals", meal_id)
-        ident = c.execute(
-            "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
-            (meal["id"], proof, order.name, order.note, json.dumps(items), placed),
-        ).lastrowid
-        c.execute(
-            "INSERT INTO notifications(order_id,status,due) VALUES (?,?,0)",
-            (ident, "queued" if MAIL else "off"),
-        )
-    if token is None:
-        return dict(id=ident, duplicate=False, token=meal["token"], title=meal["title"])
-    return dict(id=ident, duplicate=False)
+        meal = meal_by_token(c, token)
+        # A retry of an accepted order still succeeds after the chef closes the table.
+        past = c.execute(
+            "SELECT id FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
+        ).fetchone()
+        if past:
+            return dict(id=past["id"], duplicate=True)
+        check(meal["opened"], "这顿饭已经截止点菜", 409)
+        ident = record_order(c, meal["id"], order, proof, int(time.time()))
+        return dict(id=ident, duplicate=False)
 
 
 def logged_in(request):

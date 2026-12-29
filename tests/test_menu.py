@@ -290,6 +290,23 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.data()["meals"][1]["guests"], 6)
         self.assertEqual(self.c.post("/api/admin/meals/0", json=m).status_code, 400)
 
+    def test_invitation_retry_after_closing_is_scoped_to_one_meal(self):
+        self.login()
+        first = self.order("a").json()
+        meal = self.data()["meals"][0]
+        closed = self.c.post(f"/api/admin/meals/{meal['id']}", json=dict(meal, opened=False))
+        self.assertTrue(closed.is_success)
+        self.assertEqual(self.order("a").json(), dict(first, duplicate=True))
+        self.assertEqual(self.order("b").status_code, 409)
+
+        new = self.c.post("/api/orders", json={"proof": "a" * 64, "items": [{"id": 1}]}).json()
+        joined = self.order("a", token=new["token"]).json()
+        self.assertFalse(joined["duplicate"])
+        self.assertNotIn("token", joined)
+        self.assertEqual(len({first["id"], new["id"], joined["id"]}), 3)
+        with server.db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 3)
+
     def test_direct_order_atomic_retry(self):
         from concurrent.futures import ThreadPoolExecutor
 

@@ -1,5 +1,28 @@
 # 应用管理与恢复
 
+## 发布与验收
+
+普通推送和拉取请求只运行 [Check menu](../.github/workflows/check.yml)。在 GitHub Actions 选择「部署菜单 → Run workflow → main」才会[发布](../.github/workflows/deploy.yml)。两条流程都执行 `npm run check`。
+
+首次使用部署按钮前，需要自行准备服务器和 GitHub 的 `production` 环境。
+
+- 服务端按 [README](../README.md#正式运行) 配置 HTTPS、独立运行账号和单个 worker。把 `MENU_DATA` 留在版本目录之外。更新时保留 `menu.db`、`operations.db` 和本地 `pictures/`。前者存订单和饭局，管理库另存密码设置、上线状态、备份计划和索引。
+- 设置环境变量 `MENU_SSH_HOST`（主机名）、`MENU_SSH_HOST_KEY`（经独立核验的主机公钥，包含算法名，不含主机名）和环境密钥 `MENU_SSH_KEY`（专用部署私钥）。限制环境只允许 main 分支使用。
+- 工作流通过 SSH 向 `menudeploy` 发送 `deploy <提交 SHA>`。服务端需自行配置受限命令，校验提交属于目标仓库和允许发布的分支，拉取并构建该版本，切换版本后重启并检查服务。工作流本身不会安装服务、创建账号或配置证书。
+
+### 核对点单
+
+用隔离的演示数据验证下单。正式站可先只读检查首页、既有邀请和厨房登录，避免产生测试饭局或发送邮件。
+
+| 场景 | 预期结果 |
+|---|---|
+| 首页 `/` 提交 | `POST /api/orders` 同时创建饭局、订单和通知记录。菜品校验失败时整笔回滚。桌名用北京时间，初始用餐时间为空、人数为 0，页面显示待定 |
+| 经 `/i/<token>` 加入 | `POST /api/orders/{token}` 只向对应饭局追加点单。邀请无效返回 404，已截止后新点单返回 409 |
+| 提交时断网 | 保留原购物袋重试。相同 `proof` 返回原订单，首页开桌全局去重，邀请点单按饭局去重。已受理的点单即使饭局刚截止也能重试 |
+| 大厨确认时有新点单 | 带 `latest_order` 的确认请求返回 409，刷新核对后再确认。生成采购清单后饭局截止，原始点单保留 |
+
+排查同名饭局时用厨房里的饭局 ID 和订单 ID 对照。不要记录完整邀请路径、查询参数、请求体或去重凭据。浏览器清空记录不会清除服务端订单。
+
 ## 图片
 
 按 README 配置 TOS 后，通过桶策略只给匿名用户授予 `apps/menu/dishes/*` 的 `tos:GetObject`。禁止列举桶、写入或读取临时区。保留已有策略，避免打开整个桶的公共读。可参考[授权匿名用户](https://docs.volcengine.com/docs/torch-object-storage/authorizing-anonymous-users?lang=zh)。
@@ -42,6 +65,8 @@ LimitCORE=0
 - `MENU_VPN_CIDR` 指定维护期间允许访问的网段，缺省禁用维护选项。应用只看可信代理传递的客户端地址。仅信任本机反向代理，代理必须覆盖客户端提供的转发头，例如 `proxy_set_header X-Forwarded-For $remote_addr`。请确保所有页面和接口由应用处理，禁用反代缓存。下线时统一返回 503，管理通道和定时备份仍可工作，已经公开的图片仍能访问。
 
 ## 自动备份
+
+默认每 15 天备份一次，只存图片引用。需要图片原件时，在管理端对自动计划或单次备份开启 `images`。配置完成后可用管理通道的 `summary` 查看备份记录，通过 `download` 获取临时地址，在浏览器里下载 ZIP。备份文件仅存放在私有 TOS 目录。
 
 1. 配置 `TOS_BACKUP_BUCKET`、`TOS_BACKUP_ACCESS_KEY`、`TOS_BACKUP_SECRET_KEY`。可另配 `TOS_BACKUP_SESSION_TOKEN`。备份身份只授予 `backups/menu/*` 的 `tos:GetObject`、`tos:PutObject`、`tos:AbortMultipartUpload`。图片身份仅能读写两个图片目录。两者都无需列举桶或删除对象。
 2. `TOS_BACKUP_REGION`、`TOS_BACKUP_ENDPOINT` 默认取图片桶对应变量，未配置图片桶时需要单独填写。Endpoint 只写外网主机名。服务端和浏览器都应可访问。

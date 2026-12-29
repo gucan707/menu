@@ -24,10 +24,17 @@ import {
   type Dish,
   type Message,
   type GuestData,
-  type Receipt,
 } from './shared'
 import { Panda, Art } from './Art'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
+import {
+  guestCart,
+  labels,
+  loadReceipts,
+  saveReceipts,
+  withReceipt,
+  type Pick,
+} from './guestOrders'
 import './style.css'
 
 const Admin = lazy(() => import('./Admin'))
@@ -40,29 +47,8 @@ const FALLBACK_QUOTES = [
   '本店所有菜品均采用大概、好像、差不多精准调味法',
 ]
 
-type Pick = { id: number; answers: Record<string, string[]> }
-const key = 'bear-menu-v1:' + invite
+const cartStore = guestCart(invite)
 
-function load<T>(name: string, defaultValue: T): T {
-  try {
-    return JSON.parse(localStorage.getItem(name) ?? 'null') ?? defaultValue
-  } catch {
-    return defaultValue
-  }
-}
-function save(name: string, value: unknown) {
-  try {
-    localStorage.setItem(name, JSON.stringify(value))
-    return true
-  } catch {
-    return false
-  }
-}
-function proof() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
-    v.toString(16).padStart(2, '0'),
-  ).join('')
-}
 function hasRequired(d: Dish) {
   return d.options.some((o) => o.required)
 }
@@ -78,11 +64,6 @@ function shortAnswers(item: Pick) {
     .filter(([, v]) => v.length)
     .map(([k, v]) => (k === '备注' ? v[0] : v.join('·')))
     .join(' · ')
-}
-function labels(item: Pick) {
-  return Object.entries(item.answers)
-    .filter(([, v]) => v.length)
-    .map(([k, v]) => k + '：' + v.join('、'))
 }
 
 function App() {
@@ -138,13 +119,12 @@ function Menu({ say }: { say: Message }) {
   const { setCat, setSearch } = filters
   const [current, setCurrent] = useState<Dish>()
   const [checkout, setCheckout] = useState(false)
-  const [cart, setCart] = useState<Pick[]>(() => load(key, []))
+  const [draft, setDraft] = useState(cartStore.read)
+  const cart = draft.items
   const [removed, setRemoved] = useState<{ pick: Pick; index: number }>()
   const cartTimer = useRef(0)
   useEffect(() => () => clearTimeout(cartTimer.current), [])
-  const [orders, setOrders] = useState<Receipt[]>(() =>
-    load('bear-receipts', []),
-  )
+  const [orders, setOrders] = useState(loadReceipts)
   const [name, setName] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -152,9 +132,6 @@ function Menu({ say }: { say: Message }) {
   const [success, setSuccess] = useState<{ title: string; token: string }>()
   const [quote, setQuote] = useState('')
   const [quoteBump, setQuoteBump] = useState(0)
-  const [nonce, setNonce] = useState<string>(() =>
-    load(key + ':proof', proof()),
-  )
 
   async function refresh() {
     try {
@@ -186,13 +163,9 @@ function Menu({ say }: { say: Message }) {
     setQuoteBump((n) => n + 1)
   }
 
-  function update(next: Pick[]) {
-    setCart(next)
-    save(key, next)
+  function updateCart(next: Pick[]) {
+    setDraft(cartStore.replace(next))
     setProblem('')
-    const nextNonce = proof()
-    setNonce(nextNonce)
-    save(key + ':proof', nextNonce)
   }
 
   const canOrder = invite ? !!data?.meal?.opened : !!data
@@ -200,7 +173,7 @@ function Menu({ say }: { say: Message }) {
     if (!canOrder || hasRequired(d) || cart.some((x) => x.id === d.id))
       return setCurrent(d)
     setRemoved(undefined)
-    update([...cart, { id: d.id, answers: {} }])
+    updateCart([...cart, { id: d.id, answers: {} }])
   }
   function remove(id: number) {
     const index = cart.findIndex((x) => x.id === id)
@@ -208,7 +181,7 @@ function Menu({ say }: { say: Message }) {
     setRemoved({ pick: cart[index], index })
     clearTimeout(cartTimer.current)
     cartTimer.current = window.setTimeout(() => setRemoved(undefined), 6500)
-    update(cart.filter((x) => x.id !== id))
+    updateCart(cart.filter((x) => x.id !== id))
   }
   function go(n: number) {
     setTab(n)
@@ -243,7 +216,7 @@ function Menu({ say }: { say: Message }) {
         onClick={() => {
           const next = [...cart]
           next.splice(removed.index, 0, removed.pick)
-          update(next)
+          updateCart(next)
           setRemoved(undefined)
         }}
       >
@@ -256,37 +229,12 @@ function Menu({ say }: { say: Message }) {
     setBusy(true)
     setProblem('')
     try {
-      save(key + ':proof', nonce)
-      const payload = { items: cart, name, note, proof: nonce }
-      const result = meal
-        ? {
-            ...(await api<{ id: number }>('orders/' + meal.token, payload)),
-            token: meal.token,
-            title: meal.title,
-          }
-        : await api<{ id: number; token: string; title: string }>(
-            'orders',
-            payload,
-          )
-      const next = [
-        {
-          id: result.id,
-          meal: result.title,
-          invite: result.token,
-          name,
-          note,
-          items: cart.map((x) => ({
-            id: x.id,
-            name: dish(x.id)?.name || '已下架',
-            choices: labels(x),
-          })),
-          updated: Date.now() / 1000,
-        },
-        ...orders.filter((r) => r.id !== result.id),
-      ].slice(0, 80)
+      const order = { ...draft, name, note }
+      const result = await cartStore.submit(api, meal, order)
+      const next = withReceipt(orders, result, order, dishes)
       setOrders(next)
-      if (!save('bear-receipts', next)) say('已提交，浏览器不允许保存本机记录')
-      update([])
+      if (!saveReceipts(next)) say('已提交，浏览器不允许保存本机记录')
+      updateCart([])
       setName('')
       setNote('')
       setCheckout(false)
@@ -444,12 +392,10 @@ function Menu({ say }: { say: Message }) {
               <div className="line">
                 <h2>
                   大家想吃{' '}
-                  {meal && (
-                    <small>
-                      {partySize(meal.guests)} · {total} 份点单 ·{' '}
-                      {counts.length} 道菜
-                    </small>
-                  )}
+                  <small>
+                    {partySize(meal.guests)} · {total} 份点单 · {counts.length}{' '}
+                    道菜
+                  </small>
                 </h2>
               </div>
               <p className="muted">
@@ -489,7 +435,7 @@ function Menu({ say }: { say: Message }) {
               {!counts.length && (
                 <div className="empty">
                   <CookingPot />
-                  {meal?.opened ? '还没有人点菜，来选第一道吧' : '暂无点菜记录'}
+                  {meal.opened ? '还没有人点菜，来选第一道吧' : '暂无点菜记录'}
                 </div>
               )}
               <button type="button" className="soft" onClick={() => go(0)}>
@@ -519,7 +465,7 @@ function Menu({ say }: { say: Message }) {
                         '只清空本浏览器的记录，不取消已提交的订单。确定吗？',
                       )
                     ) {
-                      save('bear-receipts', [])
+                      saveReceipts([])
                       setOrders([])
                     }
                   }}
@@ -604,7 +550,7 @@ function Menu({ say }: { say: Message }) {
           done={(v) => {
             if (v) {
               setRemoved(undefined)
-              update(
+              updateCart(
                 selected(v.id)
                   ? cart.map((x) => (x.id === v.id ? v : x))
                   : [...cart, v],
