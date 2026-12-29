@@ -16,6 +16,7 @@ import {
   OrderView,
   Sheet,
   when,
+  partySize,
   useUnsavedChanges,
   type Party,
   type Serving,
@@ -571,7 +572,7 @@ export function ChefMenu({
               </button>
             </div>
             <small>
-              {when(m.starts)} · 预计 {m.guests} 人
+              {when(m.starts)} · {partySize(m.guests)}
             </small>
             <p>
               {m.orders.length} 份点单 · 点了 {counts.length} 道菜
@@ -680,7 +681,7 @@ export function ChefMenu({
       </div>
       {orders && (
         <Sheet
-          title={m.title + ' · ' + m.guests + ' 人'}
+          title={m.title + ' · ' + partySize(m.guests)}
           close={() => showOrders(false)}
         >
           <div className="body">
@@ -716,7 +717,7 @@ export function ChefMenu({
         >
           <div className="body">
             <p>
-              {m.title} · 预计 {m.guests} 人 · {m.orders.length} 份点单
+              {m.title} · {partySize(m.guests)} · {m.orders.length} 份点单
             </p>
             <MealNotes info={info} all />
             {rows(false)}

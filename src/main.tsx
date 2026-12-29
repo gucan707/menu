@@ -4,6 +4,7 @@ import {
   Check,
   ChefHat,
   ClipboardList,
+  Link2,
   CookingPot,
   Heart,
   ArrowRight,
@@ -16,6 +17,8 @@ import {
 import {
   api,
   when,
+  partySize,
+  copy,
   Sheet,
   OrderView,
   type Dish,
@@ -106,6 +109,27 @@ function App() {
   )
 }
 
+function InviteActions({ token }: { token: string }) {
+  const [feedback, setFeedback] = useState('')
+  const path = '/i/' + encodeURIComponent(token)
+  return (
+    <div className="invite-actions">
+      <button
+        className="soft"
+        onClick={() =>
+          copy(location.origin + path, () => setFeedback('链接已复制'))
+        }
+      >
+        <Link2 size={16} />{' '}
+        <span role="status">{feedback || '复制邀请链接'}</span>
+      </button>
+      <a className="primary" href={path}>
+        进入饭局 <ArrowRight size={16} />
+      </a>
+    </div>
+  )
+}
+
 function Menu({ say }: { say: Message }) {
   const [data, setData] = useState<GuestData>()
   const [error, setError] = useState('')
@@ -125,7 +149,7 @@ function Menu({ say }: { say: Message }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState<{ title: string; token: string }>()
   const [quote, setQuote] = useState('')
   const [quoteBump, setQuoteBump] = useState(0)
   const [nonce, setNonce] = useState<string>(() =>
@@ -171,12 +195,9 @@ function Menu({ say }: { say: Message }) {
     save(key + ':proof', nextNonce)
   }
 
+  const canOrder = invite ? !!data?.meal?.opened : !!data
   function add(d: Dish) {
-    if (
-      !data?.meal?.opened ||
-      hasRequired(d) ||
-      cart.some((x) => x.id === d.id)
-    )
+    if (!canOrder || hasRequired(d) || cart.some((x) => x.id === d.id))
       return setCurrent(d)
     setRemoved(undefined)
     update([...cart, { id: d.id, answers: {} }])
@@ -213,7 +234,7 @@ function Menu({ say }: { say: Message }) {
   const { meal, counts, total, dishes, categories } = data
   const selected = (id: number) => cart.find((x) => x.id === id)
   const dish = (id: number) => dishes.find((x) => x.id === id)
-  const undo = removed && meal?.opened && (
+  const undo = removed && canOrder && (
     <div className="undo" role="status">
       已移除{dish(removed.pick.id)?.name}
       <button
@@ -231,21 +252,27 @@ function Menu({ say }: { say: Message }) {
     </div>
   )
   async function submit() {
-    if (busy || !meal?.opened || !cart.length) return
+    if (busy || !canOrder || !cart.length) return
     setBusy(true)
     setProblem('')
     try {
       save(key + ':proof', nonce)
-      const result = await api<{ id: number }>('orders/' + meal.token, {
-        items: cart,
-        name,
-        note,
-        proof: nonce,
-      })
+      const payload = { items: cart, name, note, proof: nonce }
+      const result = meal
+        ? {
+            ...(await api<{ id: number }>('orders/' + meal.token, payload)),
+            token: meal.token,
+            title: meal.title,
+          }
+        : await api<{ id: number; token: string; title: string }>(
+            'orders',
+            payload,
+          )
       const next = [
         {
           id: result.id,
-          meal: meal.title,
+          meal: result.title,
+          invite: result.token,
           name,
           note,
           items: cart.map((x) => ({
@@ -263,7 +290,7 @@ function Menu({ say }: { say: Message }) {
       setName('')
       setNote('')
       setCheckout(false)
-      setSuccess(true)
+      setSuccess(result)
       setRemoved(undefined)
       setSearch('')
       setCat(0)
@@ -276,7 +303,7 @@ function Menu({ say }: { say: Message }) {
   }
 
   function renderAction(d: Dish, follow = false) {
-    if (!meal?.opened) return null
+    if (!canOrder) return null
     const picked = !!selected(d.id)
     const label = picked
       ? '已选'
@@ -331,17 +358,19 @@ function Menu({ say }: { say: Message }) {
                     [1, '大家想吃'],
                     [2, '订单'],
                   ] as const
-                ).map(([idx, label]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    aria-pressed={tab === idx}
-                    className={tab === idx ? 'on' : ''}
-                    onClick={() => go(idx)}
-                  >
-                    {label}
-                  </button>
-                ))}
+                )
+                  .filter(([idx]) => idx !== 1 || meal)
+                  .map(([idx, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={tab === idx}
+                      className={tab === idx ? 'on' : ''}
+                      onClick={() => go(idx)}
+                    >
+                      {label}
+                    </button>
+                  ))}
               </nav>
               <a
                 className="manage-link guest-manage"
@@ -360,12 +389,12 @@ function Menu({ say }: { say: Message }) {
               <>
                 <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
                 <span>
-                  {meal.title} · {when(meal.starts)} · {meal.guests}人
+                  {meal.title} · {when(meal.starts)} · {partySize(meal.guests)}
                   {!meal.opened && ' · 已截止'}
                 </span>
               </>
             ) : (
-              <span>熊猫私房菜 · 拿到邀请链接就能点菜</span>
+              <span>直接点菜，下单后可邀请朋友一起点</span>
             )}
           </div>
 
@@ -389,9 +418,7 @@ function Menu({ say }: { say: Message }) {
       </header>
 
       <div
-        className={
-          'wrap restaurant' + (meal?.opened && tab !== 2 ? ' open' : '')
-        }
+        className={'wrap restaurant' + (canOrder && tab !== 2 ? ' open' : '')}
       >
         <main className="guest">
           {error && <p role="alert">{error}</p>}
@@ -412,25 +439,23 @@ function Menu({ say }: { say: Message }) {
               }}
             />
           )}
-          {tab === 1 && (
+          {tab === 1 && meal && (
             <section className="panel panel-tab">
               <div className="line">
                 <h2>
                   大家想吃{' '}
                   {meal && (
                     <small>
-                      预计 {meal.guests} 人 · {total} 份点单 · {counts.length}{' '}
-                      道菜
+                      {partySize(meal.guests)} · {total} 份点单 ·{' '}
+                      {counts.length} 道菜
                     </small>
                   )}
                 </h2>
               </div>
               <p className="muted">
-                {!meal
-                  ? '拿到饭局邀请链接就能查看。'
-                  : meal.opened
-                    ? '按点菜单统计，昵称和留言仅大厨可见。'
-                    : '点菜已截止，以下是大家选过的菜。'}
+                {meal.opened
+                  ? '按点菜单统计，昵称和留言仅大厨可见。'
+                  : '点菜已截止，以下是大家选过的菜。'}
               </p>
               <div className="rank-list">
                 {counts.map((c, i) => {
@@ -480,7 +505,9 @@ function Menu({ say }: { say: Message }) {
               </div>
               <p className="muted">记录仅保存在此浏览器，换设备后无法查看。</p>
               {orders.map((r) => (
-                <OrderView key={r.id} r={r} />
+                <OrderView key={r.id} r={r}>
+                  {r.invite && <InviteActions token={r.invite} />}
+                </OrderView>
               ))}
               {!!orders.length && (
                 <button
@@ -513,7 +540,7 @@ function Menu({ say }: { say: Message }) {
           )}
         </main>
 
-        {meal?.opened && tab !== 2 && (
+        {canOrder && tab !== 2 && (
           <aside className={'dock' + (cart.length ? ' filled' : '')}>
             {!current && !checkout && undo}
             <div className="side-cart">
@@ -572,7 +599,7 @@ function Menu({ say }: { say: Message }) {
         <Customize
           dish={current}
           item={selected(current.id)}
-          enabled={!!meal?.opened}
+          enabled={canOrder}
           close={() => setCurrent(undefined)}
           done={(v) => {
             if (v) {
@@ -660,18 +687,23 @@ function Menu({ say }: { say: Message }) {
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </label>
+                {!meal && (
+                  <p className="muted">
+                    提交后会为你单独开一桌，时间和人数稍后再定。
+                  </p>
+                )}
                 {problem && <p role="alert">{problem}</p>}
               </div>
               <footer>
                 <button
                   type="button"
                   className="primary wide"
-                  disabled={busy || !meal?.opened}
+                  disabled={busy || !canOrder}
                   onClick={submit}
                 >
                   {busy
                     ? '提交中…'
-                    : meal?.opened
+                    : canOrder
                       ? `提交给熊猫大厨（${cart.length} 道菜）`
                       : '已截止点菜'}
                 </button>
@@ -682,18 +714,19 @@ function Menu({ say }: { say: Message }) {
       )}
 
       {success && (
-        <Sheet title="点菜成功" close={() => setSuccess(false)}>
+        <Sheet title="点菜成功" close={() => setSuccess(undefined)}>
           <div className="empty">
             <span className="panda-frame lg">
               <Panda wink />
             </span>
-            <h2>收到，等着开饭吧！</h2>
-            <p>这份点菜单已经送到熊猫大酒楼厨房。</p>
+            <h2>{meal ? '点菜单已送到厨房' : '已为你开好一桌'}</h2>
+            <p>{success.title} · 发邀请链接给朋友，就能一起点菜。</p>
+            <InviteActions token={success.token} />
             <button
               type="button"
-              className="primary"
+              className="link"
               onClick={() => {
-                setSuccess(false)
+                setSuccess(undefined)
                 go(2)
               }}
             >

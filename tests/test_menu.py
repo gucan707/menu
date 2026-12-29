@@ -56,7 +56,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(self.order(note="secret note").status_code, 200)
         self.assertTrue(self.order().json()["duplicate"])
         self.order("2", name="guest nickname")
-        public = self.c.get("/api/menu")
+        public = self.c.get("/api/menu?token=demo")
         self.assertEqual(public.json()["counts"][0]["count"], 2)
         self.assertNotIn("secret note", public.text)
         self.assertNotIn("guest nickname", public.text)
@@ -132,7 +132,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(meal["plan"][0]["note"], "单独装盘")
         self.assertEqual(meal["plan"][1]["answers"], changed[1]["answers"])
         self.assertEqual(self.c.get("/api/admin/export").json()["meals"][0]["plan"], meal["plan"])
-        public = self.c.get("/api/menu")
+        public = self.c.get("/api/menu?token=demo")
         self.assertNotIn("单独装盘", public.text)
         self.assertNotIn("花生过敏", public.text)
         self.assertEqual(public.json()["total"], 2)
@@ -163,7 +163,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(meal["orders"], original)
         self.assertEqual(meal["plan"][0]["variants"], variants)
         self.assertEqual(meal["plan"], self.c.get("/api/admin/export").json()["meals"][0]["plan"])
-        public = self.c.get("/api/menu")
+        public = self.c.get("/api/menu?token=demo")
         for content in ("花生过敏", "嫩点、少油", "小碗", "variants", "selections"):
             self.assertNotIn(content, public.text)
         self.assertEqual(public.json()["counts"][0]["count"], 2)
@@ -206,7 +206,7 @@ class MenuTest(unittest.TestCase):
         self.assertTrue(plan(2)[index]["done"])
         self.c.post(toggle, json={})
         self.assertFalse(plan(2)[index]["done"])
-        self.assertIs(self.c.get("/api/menu").json()["meal"]["opened"], False)
+        self.assertIs(self.c.get("/api/menu?token=demo").json()["meal"]["opened"], False)
 
     def test_availability_and_late_order(self):
         self.login()
@@ -219,7 +219,7 @@ class MenuTest(unittest.TestCase):
         self.order("1",items=[{"id":1}])
         result = self.c.post("/api/admin/plan/1?latest_order=0", json=[{"id":1,"servings":1}])
         self.assertEqual(result.status_code,409)
-        self.assertIs(self.c.get("/api/menu").json()["meal"]["opened"], True)
+        self.assertIs(self.c.get("/api/menu?token=demo").json()["meal"]["opened"], True)
 
     def test_private_invite_and_category(self):
         self.login()
@@ -254,7 +254,59 @@ class MenuTest(unittest.TestCase):
             deliver.assert_called_once()
         self.assertEqual(self.data()["meals"][0]["orders"][0]["status"], "sent")
 
-    def test_live_mode_requires_admin_password_and_invite(self):
+    def test_homepage_opens_independent_tables_and_allows_friends(self):
+        self.login()
+        payload = {"proof": "a"*64, "items": [{"id": 1}], "name": "小王", "note": "我的留言"}
+        from datetime import datetime, timezone
+
+        stamp = datetime(2026, 12, 29, 3, 30, tzinfo=timezone.utc).timestamp()
+        with patch("server.time.time", return_value=stamp):
+            first = self.c.post("/api/orders", json=payload).json()
+            second = self.c.post("/api/orders", json={"proof": "b"*64, "items": [{"id": 2}]}).json()
+        self.assertEqual(first["title"], "12月29日 11:30")
+        self.assertEqual(first["title"], second["title"])
+        self.assertNotEqual(first["token"], second["token"])
+        self.assertNotIn("小王", first["title"])
+        self.assertNotIn(first["token"], self.c.get("/api/menu").text)
+        self.assertIsNone(self.c.get("/api/menu").json()["meal"])
+        self.assertTrue(self.order("a", token=first["token"], items=[{"id": 2}]).is_success)
+        public = self.c.get("/api/menu?token=" + first["token"])
+        self.assertNotIn("小王", public.text)
+        self.assertNotIn("我的留言", public.text)
+        self.assertEqual(public.json()["total"], 2)
+        self.assertEqual(self.c.get("/api/menu?token=" + second["token"]).json()["total"], 1)
+        meals = self.data()["meals"]
+        self.assertEqual(len(meals), 3)  # including the demo meal
+        self.assertEqual(meals[0]["token"], second["token"])
+        m = meals[1]
+        self.assertEqual(m["orders"][-1]["name"], "小王")
+        self.assertEqual((m["starts"], m["guests"]), ("", 0))
+        url = "/api/admin/meals/" + str(m["id"])
+        self.assertTrue(self.c.post(url, json=dict(m, opened=False)).is_success)
+        self.assertEqual(self.order("c", token=m["token"]).status_code, 409)
+        retry = self.c.post("/api/orders", json=payload).json()
+        self.assertEqual(retry, dict(first, duplicate=True))
+        self.assertTrue(self.c.post(url, json=dict(m, starts="2030-01-01T18:00", guests=6)).is_success)
+        self.assertEqual(self.data()["meals"][1]["guests"], 6)
+        self.assertEqual(self.c.post("/api/admin/meals/0", json=m).status_code, 400)
+
+    def test_direct_order_atomic_retry(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        payload = {"proof": "c"*64, "items": [{"id": 4}]}
+        self.assertEqual(self.c.post("/api/orders", json=payload).status_code, 400)
+        self.assertEqual(self.order(token="bad-link").status_code, 404)
+        payload["items"] = [{"id": 1}]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: self.c.post("/api/orders", json=payload).json(), range(3)))
+        self.assertEqual(len({row["token"] for row in results}), 1)
+        self.assertEqual(sum(row["duplicate"] for row in results), 2)
+        with server.db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM meals").fetchone()[0], 2)
+            self.assertEqual(c.execute("SELECT count(*) FROM orders").fetchone()[0], 1)
+            self.assertEqual(c.execute("SELECT count(*) FROM notifications").fetchone()[0], 1)
+
+    def test_live_mode_requires_admin_password_and_rejects_demo_invite(self):
         with tempfile.TemporaryDirectory() as path, patch.object(
             server, "DATA", Path(path)
         ), patch.object(server, "DEMO", False), patch.object(

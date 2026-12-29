@@ -71,6 +71,7 @@ export type Receipt = {
   updated: number
   status?: string
   meal?: string
+  invite?: string
 }
 export type Serving = Preparation & { id: number; variants?: Preparation[] }
 export type Preparation = {
@@ -118,7 +119,11 @@ export async function api<T>(
     )
   return data
 }
+export function partySize(guests: number) {
+  return guests ? `预计 ${guests} 人` : '人数待定'
+}
 export function when(s: string) {
+  if (!s) return '用餐时间待定'
   const d = new Date(s)
   return `${d.getMonth() + 1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]} ${s.slice(11, 16)}`
 }
@@ -187,7 +192,13 @@ export function Sheet({
     </dialog>
   )
 }
-export function OrderView({ r }: { r: Receipt }) {
+export function OrderView({
+  r,
+  children,
+}: {
+  r: Receipt
+  children?: ReactNode
+}) {
   return (
     <article className="panel order">
       <header className="line">
@@ -221,6 +232,7 @@ export function OrderView({ r }: { r: Receipt }) {
           }
         </small>
       )}
+      {children}
     </article>
   )
 }

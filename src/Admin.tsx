@@ -15,6 +15,7 @@ import {
   api,
   copy,
   when,
+  partySize,
   Sheet,
   OrderView,
   type Dashboard,
@@ -80,6 +81,7 @@ export default function Admin({ say }: { say: Message }) {
       dish.ingredients = dish.ingredients.map(inSmallUnits)
     for (const item of d.ingredients) item.unit = smallUnit(item.unit)
     setDash(d)
+    if (d.meals.length) select((id) => id || d.meals[0].id)
     return d
   }
   async function init() {
@@ -322,7 +324,8 @@ export default function Admin({ say }: { say: Message }) {
               >
                 {dash.meals.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.starts.slice(0, 10)} · {x.title}
+                    #{x.id} · {x.title} · {x.orders.length} 单
+                    {x.starts && ' · ' + x.starts.slice(0, 10)}
                   </option>
                 ))}
               </select>
@@ -345,7 +348,11 @@ export default function Admin({ say }: { say: Message }) {
                 </button>
               )}
             </div>
-            {!m && <div className="empty">创建一场饭局，发链接给朋友吧</div>}
+            {!m && (
+              <div className="empty">
+                客人从首页下单后会自动开桌，也可以先新建饭局。
+              </div>
+            )}
           </>
         )}
         {tab === 0 && m && (
@@ -359,7 +366,7 @@ export default function Admin({ say }: { say: Message }) {
                 </button>
               </div>
               <p>
-                {when(m.starts)} · {m.guests} 人 ·{' '}
+                {when(m.starts)} · {partySize(m.guests)} ·{' '}
                 {m.opened ? '点菜中' : '已截止'}
               </p>
               <div className="chips">
@@ -393,7 +400,7 @@ export default function Admin({ say }: { say: Message }) {
                 </button>
               </div>
               <p className="muted">
-                预计 {m.guests} 人 · {m.orders.length} 份点单 ·{' '}
+                {partySize(m.guests)} · {m.orders.length} 份点单 ·{' '}
                 {requests.length} 道菜
               </p>
               <div className="chips">
@@ -688,9 +695,9 @@ export default function Admin({ say }: { say: Message }) {
                   />
                 </label>
                 <label>
-                  吃饭时间
+                  吃饭时间{party.id && !m?.starts ? '（可稍后填）' : ''}
                   <input
-                    required
+                    required={!party.id || !!m?.starts}
                     type="datetime-local"
                     value={party.starts}
                     onChange={(e) =>
@@ -699,12 +706,12 @@ export default function Admin({ say }: { say: Message }) {
                   />
                 </label>
                 <label>
-                  聚餐人数
+                  聚餐人数{party.id && !m?.guests ? '（可稍后填）' : ''}
                   <input
                     type="number"
                     min={1}
                     max={99}
-                    required
+                    required={!party.id || !!m?.guests}
                     value={party.guests || ''}
                     onChange={(e) =>
                       setParty({ ...party, guests: Number(e.target.value) })

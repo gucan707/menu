@@ -2038,3 +2038,20 @@ dialog {
     transition: none !important;
   }
 }
+
+.invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.invite-actions > * {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.order .invite-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}

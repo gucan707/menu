@@ -12,7 +12,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from contextlib import contextmanager, asynccontextmanager, ExitStack
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from email.message import EmailMessage
 from pathlib import Path
@@ -109,7 +109,7 @@ def deliver(row):
     msg["From"] = os.getenv("MAIL_FROM") or os.environ["SMTP_USER"]
     msg["To"] = os.environ["MAIL_TO"]
     msg["Subject"] = f"熊猫大酒楼 · 收到点菜单 #{row['order_id']}"
-    lines = [row["title"], row["starts"].replace("T", " "), row["name"] or "匿名客人"]
+    lines = [row["title"], row["starts"].replace("T", " ") or "时间待定", row["name"] or "匿名客人"]
     for item in json.loads(row["items"]):
         lines.append(item["name"] + "  " + "；".join(item["choices"]))
     lines.append(row["note"])
@@ -262,7 +262,7 @@ class Dish(Named):
 class Meal(Model):
     title: str = Field(min_length=1, max_length=36)
     starts: str
-    guests: int = Field(ge=1, le=99)
+    guests: int = Field(ge=0, le=99)
     opened: bool = True
 
 
@@ -315,8 +315,6 @@ def browse(token: str = ""):
     with db() as c:
         data = menu(c)
         active_quotes = quotes.list_active(c)
-        if not token and DEMO:
-            token = "demo"
         if not token:
             return dict(**data, quotes=active_quotes, meal=None, counts=[], total=0)
         m = meal_by_token(c, token)
@@ -359,28 +357,60 @@ def snapshot(dish, pick):
                 ingredients=dish["ingredients"])
 
 
+@app.post("/api/orders")
+def start_meal(order: Order, request: Request):
+    return place_order(None, order, request)
+
+
 @app.post("/api/orders/{token}")
 def submit(token: str, order: Order, request: Request):
+    return place_order(token, order, request)
+
+
+def place_order(token: Optional[str], order: Order, request: Request):
     throttle(request, "order", 12)
     check(len({p.id for p in order.items}) == len(order.items), "同道菜只能选择一次")
+    # BEGIN IMMEDIATE serializes retries. A new table has no meal ID yet, so
+    # deduplicate its opening order globally, separate from invitation orders.
     with db(True) as c:
-        meal = meal_by_token(c, token)
         proof = digest(order.proof)
-        past = c.execute(
-            "SELECT * FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
-        ).fetchone()
-        if past:
-            return dict(id=past["id"], duplicate=True)
-        check(meal["opened"], "这顿饭已经截止点菜", 409)
+        if token is None:
+            proof = "direct:" + proof
+            past = c.execute(
+                """SELECT o.id,m.token,m.title FROM orders o JOIN meals m ON o.meal=m.id
+                   WHERE o.proof=?""", (proof,)
+            ).fetchone()
+            if past:
+                return dict(past, duplicate=True)
+        else:
+            meal = meal_by_token(c, token)
+            past = c.execute(
+                "SELECT id FROM orders WHERE meal=? AND proof=?", (meal["id"], proof)
+            ).fetchone()
+            if past:
+                return dict(id=past["id"], duplicate=True)
+            check(meal["opened"], "这顿饭已经截止点菜", 409)
         items = [snapshot(json.loads(by_id(c, "dishes", p.id)["data"]), p) for p in order.items]
+        placed = int(time.time())
+        if token is None:
+            # Public title uses the same instant as the first order, not the guest's name.
+            local = datetime.fromtimestamp(placed, timezone(timedelta(hours=8)))
+            title = f"{local.month}月{local.day}日 {local:%H:%M}"
+            meal_id = c.execute(
+                "INSERT INTO meals(token,title,starts,guests) VALUES (?,?,'',0)",
+                (secrets.token_urlsafe(24), title),
+            ).lastrowid
+            meal = by_id(c, "meals", meal_id)
         ident = c.execute(
             "INSERT INTO orders(meal,proof,name,note,items,updated) VALUES (?,?,?,?,?,?)",
-            (meal["id"], proof, order.name, order.note, json.dumps(items), int(time.time())),
+            (meal["id"], proof, order.name, order.note, json.dumps(items), placed),
         ).lastrowid
         c.execute(
             "INSERT INTO notifications(order_id,status,due) VALUES (?,?,0)",
             (ident, "queued" if MAIL else "off"),
         )
+    if token is None:
+        return dict(id=ident, duplicate=False, token=meal["token"], title=meal["title"])
     return dict(id=ident, duplicate=False)
 
 
@@ -442,7 +472,7 @@ def dashboard():
 
 def business_data(c, live=False):
     catalog = menu(c, True, urls=live)
-    meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY starts DESC")]
+    meals = [dict(x) for x in c.execute("SELECT * FROM meals ORDER BY id DESC")]
     for m in meals:
         m["opened"] = bool(m["opened"])
         if not live:
@@ -593,13 +623,16 @@ def delete_dish(ident: int):
 
 @manage.post("/meals/{ident}")
 def save_meal(ident: int, value: Meal):
-    try:
-        datetime.strptime(value.starts, "%Y-%m-%dT%H:%M")
-    except ValueError:
-        raise HTTPException(400, "请填写就餐时间")
+    if value.starts:
+        try:
+            datetime.strptime(value.starts, "%Y-%m-%dT%H:%M")
+        except ValueError:
+            raise HTTPException(400, "请填写就餐时间")
     with db(True) as c:
+        previous = by_id(c, "meals", ident) if ident else None
+        check(value.starts or (previous and not previous["starts"]), "请填写就餐时间")
+        check(value.guests or (previous and not previous["guests"]), "请填写聚餐人数")
         if ident:
-            by_id(c, "meals", ident)
             c.execute(
                 "UPDATE meals SET title=?,starts=?,guests=?,opened=? WHERE id=?",
                 (value.title, value.starts, value.guests, value.opened, ident),
