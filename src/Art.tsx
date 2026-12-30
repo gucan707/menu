@@ -332,19 +332,30 @@ function DishSvg({ art }: { art: number }) {
   }
 }
 
+// Use the CDN only for production guest builds and immutable published dish photos.
+const base = import.meta.env.BASE_URL
+const photoKey = /^https:\/\/tos\.xiong35\.cn\/apps\/menu\/dishes\/([0-9a-f]{32}\.webp)$/
+
 export function Art({
+  preview,
   url,
   art = 1,
   name = '',
 }: {
+  preview?: 240 | 480
   url?: string
   art?: number
   name?: string
 }) {
   if (url) {
+    const key = preview && base.startsWith('https://') && photoKey.exec(url)?.[1]
+    const src = key ? base + 'images/' + preview + '/' + key : url
     return (
       <div className="art photo">
-        <img src={url} alt={name} loading="lazy" />
+        <img key={src} src={src} alt={name} loading="lazy" onError={event => {
+          const image = event.currentTarget
+          if (key && image.src !== url) image.src = url
+        }} />
       </div>
     )
   }

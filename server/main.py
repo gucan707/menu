@@ -35,6 +35,7 @@ ORIGIN = os.getenv("MENU_ORIGIN", "").rstrip("/")
 DEMO = os.getenv("MENU_DEMO") == "1" and not PASSWORD
 DATA = Path(os.getenv("MENU_DATA", ROOT / "data" / ("demo" if DEMO else "live"))).resolve()
 MAIL = all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO"))
+CDN_SWITCH = Path("/etc/menu/cdn.enabled")
 COOKIE = "menu_demo" if DEMO else "__Host-menu"
 # Vite emits content-hashed files. Never apply this policy to HTML or API responses.
 VERSIONED_ASSET = re.compile(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|ico)")
@@ -776,7 +777,13 @@ def favicon():
 @app.get("/admin")
 @app.get("/i/{invite}")
 def page(request: Request):
-    response = FileResponse(ROOT / "dist/index.html", headers={"Cache-Control": "no-store"})
+    # Enable only for a release whose complete CDN build was verified before activation.
+    entry = ROOT / "dist/index.html"
+    if (request.url.path != "/admin" and not DEMO and
+            (ROOT / ".cdn-ready").is_file() and CDN_SWITCH.is_file()
+            and (ROOT / "dist-cdn/index.html").is_file()):
+        entry = ROOT / "dist-cdn/index.html"
+    response = FileResponse(entry, headers={"Cache-Control": "no-store"})
     if request.url.path != "/admin":
         cookie = "menu_visit" if DEMO else "__Host-menu-visit"
         old = request.cookies.get(cookie, "")

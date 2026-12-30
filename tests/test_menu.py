@@ -31,6 +31,28 @@ class MenuTest(unittest.TestCase):
     def login(self):
         self.assertEqual(self.c.post("/api/login", json={"password": ""}).status_code, 200)
 
+    def test_cdn_requires_verified_build_and_live_switch(self):
+        root = main.DATA / "release"
+        for name in ("dist", "dist-cdn"):
+            (root / name).mkdir(parents=True)
+            (root / name / "index.html").write_text(name)
+        switch = root / "cdn.enabled"
+        with patch.object(main, "ROOT", root), patch.object(main, "DEMO", False), \
+                patch.object(main, "CDN_SWITCH", switch):
+            switch.touch()
+            self.assertEqual(self.c.get("/").text, "dist")
+            (root / ".cdn-ready").touch()
+            for route in ("/", "/i/invitation"):
+                response = self.c.get(route)
+                self.assertEqual(response.text, "dist-cdn")
+                self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(self.c.get("/admin").text, "dist")
+            switch.unlink()
+            self.assertEqual(self.c.get("/").text, "dist")
+            switch.touch()
+            (root / "dist-cdn/index.html").unlink()
+            self.assertEqual(self.c.get("/").text, "dist")
+
     def test_favicon_and_private_cache_policy(self):
         icon = self.c.get("/favicon.ico")
         self.assertEqual(icon.status_code, 200)

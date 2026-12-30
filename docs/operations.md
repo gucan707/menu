@@ -99,3 +99,9 @@ sqlite3 restored.db 'PRAGMA integrity_check; SELECT count(*) FROM orders;'
 - `menu.sql` 保留业务表、邀请链接及订单去重凭据，不含登录会话。另附 `menu.json` 方便查阅。`operations.db`、服务密钥、访问统计不随业务包恢复。
 - `manifest.json` 保存图片名、链接和远程对象位置。默认沿用原桶，勾选包含原件时可从 `pictures/` 按原名恢复本地文件或重新上传到正式前缀，先核对 SHA-256。原件读取失败时整次备份失败。
 - 厨房的手动导出用于另存业务资料，会重置邀请和去重凭据，不能代替上述恢复包。
+
+### 可选的静态加速
+
+默认仍使用本机的 `dist/`。生产发布可额外执行 `vite build --base https://static.xiong35.cn/apps/menu/ --outDir dist-cdn`。只发布 `dist-cdn/assets/` 下带哈希的 JS、CSS 和图标，保留旧版本至少 30 天。不要上传 HTML、接口、数据库、原图或备份。先验证 CDN 的文件内容、类型和跨域响应头，再在该版本目录建立 `.cdn-ready`。同时存在机器开关 `/etc/menu/cdn.enabled` 时，首页和邀请页才使用 CDN 入口。移走机器开关，刷新页面即回到原站。厨房、演示环境和 API 始终使用原站。
+
+列表和推荐图分别读取 `images/240/` 和 `images/480/` 下同名 WebP。独立任务根据公开菜单补图，图片未就绪时浏览器改读原图。详情和导出仍用原图。新增图片应使用新文件名，以免旧缓存影响展示。

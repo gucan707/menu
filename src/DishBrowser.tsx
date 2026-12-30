@@ -138,7 +138,7 @@ export function DishBrowser({
                     onClick={() => setCurrent(d)}
                   />
                   <div className="feat-art">
-                    <Art {...d} />
+                    <Art {...d} preview={480} />
                   </div>
                   <div className="feat-body">
                     <div className="feat-meta">
@@ -180,7 +180,7 @@ export function DishBrowser({
                 onClick={() => setCurrent(d)}
               />
               <div className="dish-thumb">
-                <Art {...d} />
+                <Art {...d} preview={240} />
               </div>
               <div className="dish-body">
                 <div className="dish-top">
