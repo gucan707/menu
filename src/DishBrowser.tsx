@@ -1,10 +1,15 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Check, Flame, Heart, Search, Star } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { Art } from './Art'
 import type { Dish, GuestData, Catalog } from './shared'
 
-function hasSpicyOption(d: Dish) {
-  return d.options.some((o) => o.name.includes('辣'))
+const padNumber = (n: number) => String(n).padStart(2, '0')
+
+function ingredients(dish: Dish) {
+  return dish.ingredients
+    .slice(0, 3)
+    .map((item) => item.name)
+    .join(' · ')
 }
 
 export function Categories({
@@ -27,9 +32,6 @@ export function Categories({
           aria-pressed={cat === c.id}
           onClick={(e) => {
             onChoose(c.id)
-            const bar = e.currentTarget.closest('.filters')
-            if (bar && bar.getBoundingClientRect().top <= 0)
-              bar.scrollIntoView({ block: 'start' })
             e.currentTarget.scrollIntoView({
               block: 'nearest',
               inline: 'nearest',
@@ -47,7 +49,8 @@ export function Categories({
 export function useDishFilters() {
   const [cat, setCat] = useState(0)
   const [search, setSearch] = useState('')
-  return { cat, setCat, search, setSearch }
+  const [searching, setSearching] = useState(false)
+  return { cat, setCat, search, setSearch, searching, setSearching }
 }
 
 export function DishBrowser({
@@ -71,175 +74,249 @@ export function DishBrowser({
   warning?: (dish: Dish) => string
   chef?: boolean
 }) {
-  const { cat, setCat, search, setSearch } = filters
-  const filterRef = useRef<HTMLDivElement>(null)
-  function revealResults() {
-    const el = filterRef.current
-    if (el && el.getBoundingClientRect().top <= 0)
-      el.scrollIntoView({ block: 'start' })
-  }
-
-  const featured = dishes.filter((d) => d.featured)
+  const { cat, setCat, search, setSearch, searching, setSearching } = filters
+  const rail = useRef<HTMLDivElement>(null)
+  const catalog = useRef<HTMLElement>(null)
+  const [slide, setSlide] = useState(0)
   const q = search.trim().toLowerCase()
-  const visible = dishes.filter(
-    (x) =>
-      (!cat || x.category === cat) &&
-      [x.name, x.intro, ...x.ingredients.map((v) => v.name)]
+  const featured = dishes.filter((d) => d.featured)
+  const matches = dishes.filter(
+    (d) =>
+      !q ||
+      [d.name, d.intro, ...d.ingredients.map((i) => i.name)]
         .join(' ')
         .toLowerCase()
         .includes(q),
   )
+  const groups = categories.map((c) => ({
+    ...c,
+    items: matches.filter((d) => d.category === c.id),
+  }))
+  const ungrouped = matches.filter(
+    (d) => !categories.some((c) => c.id === d.category),
+  )
+  if (ungrouped.length) groups.push({ id: -1, name: '其他', items: ungrouped })
+  const sections = groups.filter(
+    (g) => g.items.length && (!cat || g.id === cat),
+  )
+  const picks = !chef && !q && !cat && featured.length > 0
+  const orderCounts = new Map(counts.map((item) => [item.id, item.count]))
 
-  const showingPicks = !chef && !cat && !q && featured.length > 0
-  if (showingPicks)
-    visible.sort((a, b) => Number(a.featured) - Number(b.featured))
+  function choose(id: number) {
+    setCat(id)
+    setSlide(0)
+    if (!id) rail.current?.scrollTo(0, 0)
+    requestAnimationFrame(() => {
+      if (!id && !chef && !q) window.scrollTo(0, 0)
+      else catalog.current?.scrollIntoView({ block: 'start' })
+    })
+  }
+
+  function move(direction: number) {
+    const el = rail.current
+    if (!el) return
+    const card = el.children[1] as HTMLElement | undefined
+    if (card)
+      el.scrollBy({
+        left:
+          direction *
+          (card.offsetLeft - (el.children[0] as HTMLElement).offsetLeft),
+        behavior: 'smooth',
+      })
+  }
+
+  function card(d: Dish, index: number, feature: boolean) {
+    const picked = selection(d.id)
+    const count = orderCounts.get(d.id) || 0
+    const alert = warning?.(d)
+    const sub = ingredients(d)
+    const selectedFlavor = !chef && picked
+    const detail = selectedFlavor || description?.(d) || d.intro
+    const tag = d.featured
+      ? '主厨精选'
+      : d.options.some((o) => o.name.includes('辣'))
+        ? '辣度可选'
+        : ''
+    return (
+      <article
+        key={d.id}
+        className={`${feature ? 'feat-card' : 'dish-row'}${picked ? ' picked' : ''}`}
+      >
+        <button
+          className="dish-detail"
+          aria-label={'查看' + d.name}
+          aria-description={count ? count + ' 份点单' : undefined}
+          onClick={() => setCurrent(d)}
+        />
+        <div className={feature ? 'feat-art' : 'dish-thumb'}>
+          <Art {...d} preview={feature ? 480 : 240} />
+          {feature && (
+            <span className="plate-number">{padNumber(index + 1)}</span>
+          )}
+          {count > 0 && (
+            <span className="plate-count" aria-hidden="true">
+              {count}
+            </span>
+          )}
+        </div>
+        <div className="dish-body">
+          <h3>{d.name}</h3>
+          {alert && <div className="taste-warning">{alert}</div>}
+          {sub && <div className="dish-meta">{sub}</div>}
+          {!feature && detail && (
+            <p
+              className={
+                selectedFlavor ? 'dish-desc selected-flavor' : 'dish-desc'
+              }
+            >
+              {detail}
+            </p>
+          )}
+          {!feature && chef && picked && (
+            <div className="chosen-pill">{picked}</div>
+          )}
+          <div className="dish-foot">
+            <span>{feature ? picked || d.intro : tag}</span>
+            {renderAction(d)}
+          </div>
+        </div>
+      </article>
+    )
+  }
 
   return (
     <>
-      <div className="filters" ref={filterRef}>
-        <Categories categories={categories} cat={cat} onChoose={setCat} />
-        <label className="search">
+      {(chef || searching || search) && (
+        <div className="catalog-search">
           <Search size={16} />
           <input
             type="search"
             placeholder="搜菜名或食材"
             aria-label="搜菜名或食材"
+            autoFocus={!chef}
             value={search}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSearch('')
+                setSearching(false)
+              }
+            }}
             onChange={(e) => {
-              revealResults()
               setSearch(e.target.value)
+              setCat(0)
+              setSlide(0)
             }}
           />
-        </label>
-      </div>
-
-      {showingPicks && (
-        <section className="featured-block">
-          <div className="sec-head">
-            <h2>
-              <Star size={15} fill="currentColor" /> 主厨推荐
-            </h2>
+          {(!chef || search) && (
+            <button
+              type="button"
+              aria-label="关闭搜索"
+              onClick={() => {
+                setSearch('')
+                setSearching(false)
+              }}
+            >
+              <X size={17} />
+            </button>
+          )}
+        </div>
+      )}
+      {picks && (
+        <section className="featured-block" aria-label="主厨精选">
+          <div className="selection-head">
+            <div>
+              <div className="eyebrow">CHEF'S SELECTION</div>
+              <h2>主厨精选</h2>
+            </div>
+            <div className="selection-counter">
+              <span>
+                {padNumber(Math.min(slide + 1, featured.length))} —{' '}
+                {padNumber(featured.length)}
+              </span>
+              {featured.length > 1 && (
+                <div className="rail-controls">
+                  <button
+                    aria-label="上一道精选"
+                    disabled={slide === 0}
+                    onClick={() => move(-1)}
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <button
+                    aria-label="下一道精选"
+                    disabled={slide >= featured.length - 1}
+                    onClick={() => move(1)}
+                  >
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <div
             className="featured-strip"
+            ref={rail}
             data-size={Math.min(featured.length, 4)}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              const overflow = el.scrollWidth - el.clientWidth
+              if (overflow > 0)
+                setSlide(
+                  Math.round(
+                    (el.scrollLeft / overflow) * (featured.length - 1),
+                  ),
+                )
+            }}
           >
-            {featured.map((d) => {
-              const picked = selection(d.id)
-              const count = counts.find((x) => x.id === d.id)?.count || 0
-              return (
-                <div
-                  className={'feat-card' + (picked ? ' picked' : '')}
-                  key={d.id}
-                >
-                  <button
-                    className="dish-detail"
-                    aria-label={'查看' + d.name}
-                    onClick={() => setCurrent(d)}
-                  />
-                  <div className="feat-art">
-                    <Art {...d} preview={480} />
-                  </div>
-                  <div className="feat-body">
-                    <div className="feat-meta">
-                      <b>{d.name}</b>
-                      <small>
-                        {picked
-                          ? picked
-                          : count
-                            ? `${count} 份点单`
-                            : d.intro.split(/[，。！,]/)[0] || '招牌拿手'}
-                      </small>
-                    </div>
-                    {renderAction(d)}
-                  </div>
-                </div>
-              )
-            })}
+            {featured.map((d, i) => card(d, i, true))}
           </div>
         </section>
       )}
-
-      {showingPicks && (
-        <div className="sec-head">
-          <h2>全部菜品</h2>
-          <span>{visible.length} 道</span>
-        </div>
-      )}
-      <div className="dish-list">
-        {visible.map((d) => {
-          const picked = selection(d.id)
-          const alert = warning?.(d)
-          const count = counts.find((x) => x.id === d.id)?.count || 0
-
-          return (
-            <div className={'dish-row' + (picked ? ' picked' : '')} key={d.id}>
+      <section ref={catalog} className="catalog" aria-label="菜品目录">
+        <nav className="index-rail" aria-label="菜品分类">
+          {[{ id: 0, name: '全部菜品' }, ...groups].map((c, i) => (
+            <button
+              type="button"
+              key={c.id}
+              aria-pressed={c.id === cat}
+              onClick={() => choose(c.id)}
+            >
+              <span>{padNumber(i)}</span>
+              {c.name}
+            </button>
+          ))}
+        </nav>
+        <div className="menu-column">
+          {sections.map((group) => (
+            <section key={group.id}>
+              <div className="cat-divider">
+                <h2>{group.name}</h2>
+                <span>
+                  {padNumber(groups.indexOf(group) + 1)} /{' '}
+                  {padNumber(group.items.length)}
+                </span>
+              </div>
+              <div className="dish-list">
+                {group.items.map((d, i) => card(d, i, false))}
+              </div>
+            </section>
+          ))}
+          {!sections.length && (
+            <div className="empty">
+              {q ? '没有找到相关菜品' : '这个分类暂时没有菜品'}
               <button
-                className="dish-detail"
-                aria-label={'查看' + d.name}
-                onClick={() => setCurrent(d)}
-              />
-              <div className="dish-thumb">
-                <Art {...d} preview={240} />
-              </div>
-              <div className="dish-body">
-                <div className="dish-top">
-                  <h3>{d.name}</h3>
-                  {!picked && d.featured && (
-                    <span className="tag-star">
-                      <Star size={10} fill="currentColor" /> 招牌
-                    </span>
-                  )}
-                  {!picked && hasSpicyOption(d) && (
-                    <span className="tag-spicy">
-                      <Flame size={10} fill="currentColor" /> 辣度可选
-                    </span>
-                  )}
-                </div>
-                {alert && <div className="taste-warning">{alert}</div>}
-                <p className="dish-desc">
-                  {description?.(d) || d.intro || '今日拿手家常菜'}
-                </p>
-                {!picked && (
-                  <div className="dish-meta">
-                    {count > 0 && (
-                      <span className="meta-heart">
-                        <Heart size={11} fill="currentColor" /> {count} 份点单
-                      </span>
-                    )}
-                    {d.ingredients.length > 0 && (
-                      <span className="meta-ings">
-                        {d.ingredients
-                          .slice(0, 3)
-                          .map((i) => i.name)
-                          .join('、')}
-                      </span>
-                    )}
-                  </div>
-                )}
-                {picked && <div className="chosen-pill">{picked}</div>}
-              </div>
-              <div className="dish-action">{renderAction(d)}</div>
+                className="soft"
+                onClick={() => {
+                  setSearch('')
+                  choose(0)
+                }}
+              >
+                查看全部菜品
+              </button>
             </div>
-          )
-        })}
-      </div>
-
-      {!visible.length && (
-        <div className="empty panel">
-          暂时没有找到菜品
-          <button
-            type="button"
-            className="soft"
-            onClick={() => {
-              setCat(0)
-              setSearch('')
-            }}
-          >
-            查看全部菜品
-          </button>
+          )}
         </div>
-      )}
+      </section>
     </>
   )
 }

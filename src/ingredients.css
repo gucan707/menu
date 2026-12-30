@@ -3,25 +3,28 @@
 }
 
 .recipe-pick {
-  margin: 18px 0 12px;
-  padding-top: 10px;
-  border-top: 1.5px dashed var(--line);
+  margin: 6px 0 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
 }
 
 .findfood {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 11px;
+  gap: 6px;
+  padding: 0 8px;
   background: var(--card);
-  border: 1.5px solid var(--stroke);
-  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 3px;
   color: var(--muted);
 }
 
+.findfood svg {
+  width: 14px;
+  height: 14px;
+}
 .findfood:focus-within {
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(224, 103, 50, 0.14);
 }
 
 .findfood input[type='search']:not([type='checkbox']) {
@@ -30,19 +33,20 @@
   border: none;
   outline: none;
   box-shadow: none;
-  min-height: 40px;
+  min-height: calc(var(--field-height) - 2px);
+  font-size: 12px;
   color: var(--ink);
   background: transparent;
 }
 
 .pick-results {
-  margin: 8px 0 14px;
+  margin: 3px 0 8px;
 }
 
 .pick-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   max-height: 185px;
   overflow: auto;
   padding: 4px 0;
@@ -50,12 +54,12 @@
 
 .pick-chips button {
   background: var(--card);
-  border: 1.5px solid var(--stroke);
-  font-size: 13px;
-  font-weight: 600;
-  min-height: var(--button-height);
-  border-radius: 10px;
-  padding: 5px 11px;
+  border: 1px solid var(--stroke);
+  font-size: 12px;
+  font-weight: 500;
+  min-height: var(--chip-height);
+  border-radius: 3px;
+  padding: 3px 7px;
   gap: 4px;
   overflow-wrap: anywhere;
 }
@@ -66,9 +70,9 @@
 }
 
 .pick-chips button[aria-pressed='true'] {
-  background: var(--matcha-soft);
-  color: var(--matcha);
-  border-color: rgba(91, 138, 91, 0.45);
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
   opacity: 1;
 }
 
@@ -79,32 +83,47 @@
   border-color: var(--brand);
 }
 
+.recipe-pick .undo {
+  margin-bottom: 8px;
+}
+.amounts {
+  --amount-height: 28px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
 .amounts > div {
   display: grid;
-  gap: 7px;
-  grid-template-columns: minmax(0, 1.3fr) minmax(58px, 1fr) minmax(60px, 1fr) var(--button-height);
+  gap: 6px;
+  grid-template-columns:
+    minmax(0, 1.3fr) minmax(64px, 1fr) minmax(60px, 1fr)
+    var(--amount-height);
   align-items: center;
   overflow-wrap: anywhere;
 }
-
-.amounts input:not([type='checkbox']) {
-  margin: 4px 0;
-  padding: 6px 8px;
-  min-height: 36px;
+.amounts b {
+  font-weight: 500;
 }
-
+.amounts input:not([type='checkbox']),
+.body .amounts select {
+  margin: 0;
+  padding: 0 7px;
+  font-size: 12px;
+  height: var(--amount-height);
+  min-height: var(--amount-height);
+}
 .amounts .icon {
-  width: var(--button-height);
-  height: var(--button-height);
+  width: var(--amount-height);
+  height: var(--amount-height);
 }
-
-.amounts select {
-  height: var(--button-height);
-  min-height: var(--button-height);
-  line-height: normal;
-  padding: 0 20px 0 6px;
+.amounts .icon svg {
+  width: 14px;
+  height: 14px;
+}
+.body .amounts select {
+  padding-right: 20px;
   background-position: right 4px center;
-  background-size: 14px;
+  background-size: 13px;
 }
 
 .amounts .unit-hint {
@@ -132,11 +151,12 @@
 .batch {
   margin-bottom: 12px;
 }
-.recipe-pick h3 {
-  margin: 10px 0;
+.body .recipe-pick h3 {
+  margin: 6px 0;
 }
 .recipe-pick .line .link {
   flex: none;
+  min-height: var(--chip-height);
 }
 .findfood input {
   width: 100%;

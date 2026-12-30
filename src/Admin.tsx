@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
+  Eye,
+  EyeOff,
   MoreHorizontal,
   ChevronRight,
   Link2,
@@ -493,7 +495,8 @@ export default function Admin({ say }: { say: Message }) {
                   </button>
                   <button
                     role="switch"
-                    className="availability"
+                    className="icon availability"
+                    title={d.active ? '下架' : '上架'}
                     aria-checked={d.active}
                     aria-label={d.name + '上架'}
                     disabled={busy}
@@ -501,7 +504,7 @@ export default function Admin({ say }: { say: Message }) {
                       act('availability/' + d.id, { active: !d.active })
                     }
                   >
-                    <span />
+                    {d.active ? <Eye /> : <EyeOff />}
                   </button>
                   <button
                     aria-label={'更多操作 · ' + d.name}

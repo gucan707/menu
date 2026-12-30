@@ -119,11 +119,14 @@ export function DishEditor({
           })
         }}
       >
-        <div className="body">
-          <div className="line">
+        <div className="body dish-editor">
+          <div className="line dish-photo">
             <div className="mini big">
               <Art {...d} />
             </div>
+            <small className="grow">
+              {dash.tos ? '上传至 TOS' : '保存在本机'}
+            </small>
             <label className="soft">
               <Upload />
               {uploading ? '上传中…' : '更换图片'}
@@ -151,36 +154,38 @@ export function DishEditor({
               <button
                 type="button"
                 className="icon"
+                aria-label="移除菜品图片"
                 onClick={() => change({ image: '', url: '' })}
               >
                 <X />
               </button>
             )}
           </div>
-          <small>{dash.tos ? '图片上传至 TOS' : '图片保存在本机'}</small>
           {imageError && <p role="alert">{imageError}</p>}
-          <label>
-            菜名
-            <input
-              required
-              maxLength={32}
-              value={d.name}
-              onChange={(e) => change({ name: e.target.value })}
-            />
-          </label>
-          <label>
-            分类
-            <select
-              value={d.category}
-              onChange={(e) => change({ category: Number(e.target.value) })}
-            >
-              {dash.categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="dish-basics">
+            <label>
+              菜名
+              <input
+                required
+                maxLength={32}
+                value={d.name}
+                onChange={(e) => change({ name: e.target.value })}
+              />
+            </label>
+            <label>
+              分类
+              <select
+                value={d.category}
+                onChange={(e) => change({ category: Number(e.target.value) })}
+              >
+                {dash.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <label>
             菜品介绍
             <input

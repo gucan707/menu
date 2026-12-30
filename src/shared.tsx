@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Expand, X } from 'lucide-react'
 export type Option = {
   name: string
   kind: 'one' | 'many' | 'text'
@@ -140,16 +140,21 @@ export function useUnsavedChanges(dirty: boolean) {
 }
 export function Sheet({
   title,
+  thumbnail,
+  subtitle,
   children,
   dirty = false,
   close,
 }: {
   title: string
+  thumbnail?: ReactNode
+  subtitle?: string
   children: ReactNode
   dirty?: boolean
   close: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const preview = useRef<HTMLDialogElement>(null)
   function dismiss() {
     if (!dirty || confirm('还有修改未保存，确定放弃修改吗？')) close()
   }
@@ -164,32 +169,62 @@ export function Sheet({
     }
   }, [])
   return (
-    <dialog
-      ref={ref}
-      onCancel={(e) => {
-        e.preventDefault()
-        dismiss()
-      }}
-      aria-label={title}
-      onClick={(e) => {
-        if (e.target === ref.current) dismiss()
-      }}
-    >
-      <section className="sheet">
-        <header className="line">
-          <h2>{title}</h2>
-          <button
-            type="button"
-            className="icon"
-            aria-label="关闭"
-            onClick={dismiss}
-          >
-            <X />
+    <>
+      <dialog
+        ref={ref}
+        onCancel={(e) => {
+          e.preventDefault()
+          dismiss()
+        }}
+        aria-label={title}
+        onClick={(e) => {
+          if (e.target === ref.current) dismiss()
+        }}
+      >
+        <section className="sheet">
+          <header className="line">
+            {thumbnail && (
+              <button
+                className="mini preview-trigger"
+                type="button"
+                aria-label={'查看' + title + '大图'}
+                aria-haspopup="dialog"
+                onClick={() => preview.current?.showModal()}
+              >
+                {thumbnail}
+                <Expand size={11} aria-hidden="true" />
+              </button>
+            )}
+            <div className="grow">
+              <h2>{title}</h2>
+              {subtitle && <small>{subtitle}</small>}
+            </div>
+            <button
+              type="button"
+              className="icon"
+              aria-label="关闭"
+              onClick={dismiss}
+            >
+              <X />
+            </button>
+          </header>
+          {children}
+        </section>
+      </dialog>
+      {thumbnail && (
+        <dialog
+          ref={preview}
+          className="dish-preview"
+          aria-label={title + '大图'}
+          onClick={() => preview.current?.close()}
+        >
+          <button type="button" aria-label="关闭大图">
+            <X size={20} />
           </button>
-        </header>
-        {children}
-      </section>
-    </dialog>
+          {thumbnail}
+        </dialog>
+      )}
+    </>
   )
 }
 export function OrderView({

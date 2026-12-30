@@ -3,15 +3,15 @@ import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import {
   Check,
   ChefHat,
-  ClipboardList,
+  ReceiptText,
+  ConciergeBell,
   Link2,
   CookingPot,
-  Heart,
   ArrowRight,
   Pencil,
   Trash2,
   Plus,
-  RefreshCw,
+  Search,
   ShoppingBag,
 } from 'lucide-react'
 import {
@@ -36,6 +36,7 @@ import {
   type Pick,
 } from './guestOrders'
 import './style.css'
+import './catalog.css'
 
 const Admin = lazy(() => import('./Admin'))
 const invite = location.pathname.startsWith('/i/')
@@ -111,10 +112,51 @@ function InviteActions({ token }: { token: string }) {
   )
 }
 
+function OrderEmpty({
+  history = false,
+  onBrowse,
+}: {
+  history?: boolean
+  onBrowse?: () => void
+}) {
+  const Icon = history ? ReceiptText : ConciergeBell
+  return (
+    <div className="order-empty">
+      <div className="order-mark" aria-hidden="true">
+        <Icon size={28} strokeWidth={1.25} />
+      </div>
+      <h3>{history ? '还没有点菜记录' : '今天想吃点什么？'}</h3>
+      <p>
+        {history
+          ? '下单后，记录会保存在这个浏览器里。'
+          : '点菜名挑口味，点加号直接选菜。'}
+      </p>
+      {onBrowse && (
+        <button type="button" onClick={onBrowse}>
+          {history ? '看看菜单' : '去选菜'}{' '}
+          <ArrowRight size={14} strokeWidth={1.5} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function Menu({ say }: { say: Message }) {
   const [data, setData] = useState<GuestData>()
   const [error, setError] = useState('')
   const [tab, setTab] = useState(0)
+  const header = useRef<HTMLElement>(null)
+  const restaurant = useRef<HTMLDivElement>(null)
+  const ready = !!data
+  useEffect(() => {
+    const bar = header.current
+    if (!bar) return
+    const observer = new ResizeObserver(() => {
+      restaurant.current?.style.setProperty('--head', bar.offsetHeight + 'px')
+    })
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [ready])
   const filters = useDishFilters()
   const { setCat, setSearch } = filters
   const [current, setCurrent] = useState<Dish>()
@@ -131,7 +173,6 @@ function Menu({ say }: { say: Message }) {
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState<{ title: string; token: string }>()
   const [quote, setQuote] = useState('')
-  const [quoteBump, setQuoteBump] = useState(0)
 
   async function refresh() {
     try {
@@ -145,22 +186,26 @@ function Menu({ say }: { say: Message }) {
       })
       setError('')
     } catch (e) {
-      setError((e as Error).message)
+      setError(
+        e instanceof TypeError
+          ? '暂时无法连接菜单，请检查网络后重试。'
+          : (e as Error).message,
+      )
     }
   }
 
   useEffect(() => {
+    if (tab === 2) return
     refresh()
     const poll = window.setInterval(() => {
       if (!document.hidden) refresh()
     }, 30000)
     return () => clearInterval(poll)
-  }, [])
+  }, [tab])
 
   function rollQuote() {
     const pool = data?.quotes?.length ? data.quotes : FALLBACK_QUOTES
     setQuote((prev) => pickRandomQuote(pool, prev))
-    setQuoteBump((n) => n + 1)
   }
 
   function updateCart(next: Pick[]) {
@@ -185,7 +230,6 @@ function Menu({ say }: { say: Message }) {
   }
   function go(n: number) {
     setTab(n)
-    refresh()
     window.scrollTo(0, 0)
   }
 
@@ -242,6 +286,7 @@ function Menu({ say }: { say: Message }) {
       setRemoved(undefined)
       setSearch('')
       setCat(0)
+      filters.setSearching(false)
       refresh()
     } catch (e) {
       setProblem((e as Error).message)
@@ -259,7 +304,7 @@ function Menu({ say }: { say: Message }) {
         ? '选口味'
         : follow
           ? '我也要'
-          : ''
+          : '加入'
     return (
       <button
         type="button"
@@ -267,13 +312,13 @@ function Menu({ say }: { say: Message }) {
         aria-label={
           picked
             ? '修改' + d.name + '口味'
-            : label
-              ? d.name + '，' + label
-              : '加入' + d.name
+            : label === '加入'
+              ? '加入' + d.name
+              : d.name + '，' + label
         }
         onClick={() => add(d)}
       >
-        {picked ? <Check size={16} /> : !hasRequired(d) && <Plus size={18} />}
+        {picked ? <Check size={13} /> : <Plus size={13} />}
         {label}
       </button>
     )
@@ -281,95 +326,84 @@ function Menu({ say }: { say: Message }) {
 
   return (
     <>
-      <header className="top guest-top">
-        <div className="wrap">
-          <div className="head-main">
-            <button
-              type="button"
-              className="brand-block"
-              onClick={rollQuote}
-              title="点熊猫换一句语录"
-            >
-              <span className="panda-frame">
-                <Panda wink={quoteBump % 4 === 3} />
-              </span>
-              <span className="brand-copy">
-                <b>熊猫大酒楼</b>
-              </span>
-            </button>
-
-            <div className="head-right">
-              <nav className="pill-nav" aria-label="主导航">
-                {(
-                  [
-                    [0, '菜单'],
-                    [1, '大家想吃'],
-                    [2, '订单'],
-                  ] as const
-                )
-                  .filter(([idx]) => idx !== 1 || meal)
-                  .map(([idx, label]) => (
-                    <button
-                      key={label}
-                      type="button"
-                      aria-pressed={tab === idx}
-                      className={tab === idx ? 'on' : ''}
-                      onClick={() => go(idx)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-              </nav>
-              <a
-                className="manage-link guest-manage"
-                href="/admin"
-                title="厨房管理"
-                aria-label="厨房管理"
-              >
-                <ChefHat size={15} />
-                <span>厨房</span>
-              </a>
-            </div>
-          </div>
-
-          <div className="meal-meta-line">
-            {meal ? (
-              <>
-                <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
-                <span>
-                  {meal.title} · {when(meal.starts)} · {partySize(meal.guests)}
-                  {!meal.opened && ' · 已截止'}
-                </span>
-              </>
+      <header className="menu-header" ref={header}>
+        <div className="masthead">
+          <button
+            className="wordmark"
+            aria-label="熊猫大酒楼，返回全部菜品"
+            onClick={() => {
+              go(0)
+              setCat(0)
+              setSearch('')
+              filters.setSearching(false)
+            }}
+          >
+            <span className="panda-frame">
+              <Panda />
+            </span>
+            熊猫大酒楼
+          </button>
+          <nav aria-label="主导航">
+            {tab !== 0 ? (
+              <button onClick={() => go(0)}>菜单</button>
             ) : (
-              <span>直接点菜，下单后可邀请朋友一起点</span>
+              <button
+                aria-label="搜索菜品"
+                aria-expanded={filters.searching}
+                onClick={() => {
+                  if (filters.searching) setSearch('')
+                  filters.setSearching(!filters.searching)
+                  window.scrollTo(0, 0)
+                }}
+              >
+                <Search size={17} />
+              </button>
             )}
-          </div>
-
-          {tab === 0 && (
-            <button
-              type="button"
-              className="panda-bubble"
-              onClick={rollQuote}
-              aria-label={quote + '，换一句'}
-            >
-              <span className="bubble-text" key={quoteBump}>
-                {quote || FALLBACK_QUOTES[0]}
-              </span>
-              <span className="bubble-swap">
-                <RefreshCw size={12} />
-                换一句
-              </span>
+            {meal && (
+              <button aria-pressed={tab === 1} onClick={() => go(1)}>
+                大家想吃
+              </button>
+            )}
+            <button aria-pressed={tab === 2} onClick={() => go(2)}>
+              订单
             </button>
-          )}
+            <a href="/admin" title="厨房管理" aria-label="厨房管理">
+              <ChefHat size={18} />
+              <span>厨房</span>
+            </a>
+          </nav>
         </div>
+        {meal && (
+          <div className="menu-info">
+            <span>
+              <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
+              {meal.title} · {when(meal.starts)} · {partySize(meal.guests)}
+              {!meal.opened && ' · 已截止'}
+            </span>
+            <button onClick={() => go(1)}>{total} 份点单</button>
+          </div>
+        )}
+        {tab === 0 && (
+          <div className="menu-info menu-quote">
+            <span>{quote || FALLBACK_QUOTES[0]}</span>
+            <button onClick={rollQuote}>换一句</button>
+          </div>
+        )}
       </header>
 
       <div
+        ref={restaurant}
         className={'wrap restaurant' + (canOrder && tab !== 2 ? ' open' : '')}
       >
         <main className="guest">
-          {error && <p role="alert">{error}</p>}
+          {tab !== 2 && error && (
+            <p role="alert">
+              {error}{' '}
+              <button className="link" onClick={refresh}>
+                重新加载
+              </button>
+            </p>
+          )}
 
           {tab === 0 && (
             <DishBrowser
@@ -421,10 +455,7 @@ function Menu({ say }: { say: Message }) {
                         </span>
                         <span className="rank-copy">
                           <b>{c.name}</b>
-                          <small>
-                            <Heart size={13} fill="currentColor" />
-                            {c.count} 份点单
-                          </small>
+                          <small>{c.count} 份点单</small>
                         </span>
                       </button>
                       {target && renderAction(target, true)}
@@ -449,7 +480,11 @@ function Menu({ say }: { say: Message }) {
               <div className="line">
                 <h2>我的点菜记录</h2>
               </div>
-              <p className="muted">记录仅保存在此浏览器，换设备后无法查看。</p>
+              {!!orders.length && (
+                <p className="muted">
+                  记录仅保存在此浏览器，换设备后无法查看。
+                </p>
+              )}
               {orders.map((r) => (
                 <OrderView key={r.id} r={r}>
                   {r.invite && <InviteActions token={r.invite} />}
@@ -473,15 +508,7 @@ function Menu({ say }: { say: Message }) {
                   清空本机记录
                 </button>
               )}
-              {!orders.length && (
-                <div className="empty panel">
-                  <ClipboardList />
-                  暂无本机记录
-                  <button type="button" className="soft" onClick={() => go(0)}>
-                    去看看菜单
-                  </button>
-                </div>
-              )}
+              {!orders.length && <OrderEmpty history onBrowse={() => go(0)} />}
             </section>
           )}
         </main>
@@ -494,15 +521,7 @@ function Menu({ say }: { say: Message }) {
                 <ShoppingBag size={19} />
                 我的点菜单 <small>{cart.length} 道</small>
               </h2>
-              {!cart.length && (
-                <div className="empty">
-                  <span className="panda-frame lg">
-                    <Panda wink />
-                  </span>
-                  <b>今天想吃点什么？</b>
-                  <small>点一下菜品旁的加号就能加入</small>
-                </div>
-              )}
+              {!cart.length && <OrderEmpty />}
               {cart.map((x) => (
                 <div key={x.id} className="row">
                   <button
@@ -525,18 +544,17 @@ function Menu({ say }: { say: Message }) {
                 </div>
               ))}
             </div>
-            {!!cart.length && (
-              <button className="basket" onClick={() => setCheckout(true)}>
-                <ShoppingBag size={20} />
-                <b key={cart.length} aria-live="polite">
-                  已选 {cart.length} 道菜
-                </b>
-                <span className="spacer" />
-                <span className="checkout-btn">
-                  查看点菜单 <ArrowRight size={17} />
-                </span>
-              </button>
-            )}
+            <button className="basket" onClick={() => setCheckout(true)}>
+              <b key={cart.length} aria-live="polite">
+                {!cart.length && !meal
+                  ? '下单后可邀请朋友一起点'
+                  : `已选 ${cart.length} 道菜`}
+              </b>
+              <span className="spacer" />
+              <span className="checkout-btn">
+                查看点菜单 <ArrowRight size={15} />
+              </span>
+            </button>
           </aside>
         )}
       </div>
@@ -565,23 +583,15 @@ function Menu({ say }: { say: Message }) {
         <Sheet title="我的点菜单" close={() => !busy && setCheckout(false)}>
           {undo}
           {!cart.length ? (
-            <div className="empty">
-              <ShoppingBag />
-              还没选菜，先去看看吧
-              <button
-                type="button"
-                className="soft"
-                onClick={() => {
-                  setCheckout(false)
-                  go(0)
-                }}
-              >
-                去选菜
-              </button>
-            </div>
+            <OrderEmpty
+              onBrowse={() => {
+                setCheckout(false)
+                go(0)
+              }}
+            />
           ) : (
             <>
-              <div className="body">
+              <div className="body checkout-body">
                 {cart.map((x) => (
                   <div className="row" key={x.id}>
                     <button
@@ -618,7 +628,7 @@ function Menu({ say }: { say: Message }) {
                 <label>
                   怎么称呼你？ <small>选填</small>
                   <input
-                    placeholder="留空也能点菜"
+                    placeholder="你的昵称"
                     maxLength={24}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -627,7 +637,8 @@ function Menu({ say }: { say: Message }) {
                 <label>
                   给大厨留言 <small>选填</small>
                   <textarea
-                    placeholder="有什么忌口，或想夸夸熊猫大厨？"
+                    rows={2}
+                    placeholder="有什么忌口或偏好，告诉大厨吧"
                     maxLength={300}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -705,14 +716,12 @@ function Customize({
   return (
     <Sheet
       title={d.name}
+      thumbnail={<Art {...d} />}
+      subtitle={d.intro}
       close={close}
       dirty={JSON.stringify(answers) !== JSON.stringify(item?.answers || {})}
     >
-      <div className="body">
-        <div className="feature">
-          <Art {...d} />
-        </div>
-        <p>{d.intro}</p>
+      <div className="body customize-body">
         {!!d.ingredients.length && (
           <small>
             主要食材 · {d.ingredients.map((i) => i.name).join('、')}

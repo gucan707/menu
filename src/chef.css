@@ -8,13 +8,10 @@
   overflow-y: auto;
 }
 .manage-categories .strip button {
-  padding: 0 10px;
-  gap: 5px;
-  font-size: 14px;
+  gap: 4px;
 }
 .manage-categories .strip span {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11px;
 }
 .admin .manage-categories + .panel {
   margin-top: 7px;
@@ -49,8 +46,8 @@
   overflow: auto;
 }
 .chef-summary .chips button.pill {
-  padding: 3px 10px;
-  min-height: 32px;
+  padding: 3px 8px;
+  min-height: var(--chip-height);
   background: var(--biscuit);
   border: 0;
 }
@@ -58,7 +55,7 @@
 .food-alert,
 .food-reminders {
   margin: 10px 0;
-  border-radius: 12px;
+  border-radius: 3px;
   padding: 10px 12px;
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -129,8 +126,9 @@
 }
 .chef-recipe .split-suggest {
   margin-top: 6px;
-  min-height: 34px;
-  border-radius: 10px;
+  min-height: var(--button-height);
+  font-size: 12px;
+  border-radius: 3px;
   background: var(--card);
   padding: 4px 10px;
   border: 1px solid #e6c392;
@@ -144,12 +142,12 @@
 }
 .variant-heading {
   padding-top: 6px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
   margin-top: 12px;
 }
 .variant-heading .link,
 .variant-count .link {
-  min-height: 36px;
+  min-height: var(--button-height);
 }
 .variant-count {
   gap: 6px;
@@ -169,15 +167,15 @@
   text-align: left;
   flex: 1 0 120px;
   grid-template-columns: minmax(0, 1fr);
-  padding: 7px 10px;
-  border-radius: 12px;
+  padding: 6px 8px;
+  border-radius: 3px;
   border: 1px solid var(--stroke);
   background: var(--card);
-  font-size: 14px;
+  font-size: 13px;
   gap: 1px;
 }
 .variant-list button span {
-  font-size: 13px;
+  font-size: 12px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -207,7 +205,7 @@
 }
 .recipe-lines b {
   flex: none;
-  color: var(--matcha);
+  color: var(--ink);
 }
 .portion .link {
   flex: none;
@@ -281,12 +279,12 @@ label.option {
     gap: 2px;
   }
   .manage-categories .strip button {
-    padding-inline: clamp(6px, calc((100vw - 240px) / 14), 11px);
+    padding-inline: clamp(5px, calc((100vw - 240px) / 14), 8px);
   }
 }
 @media (max-width: 360px) {
   .chef .basket {
-    font-size: 14px;
+    font-size: 12px;
   }
   .chef .checkout-btn {
     padding-inline: 8px;

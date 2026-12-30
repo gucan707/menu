@@ -1,7 +1,7 @@
 // Panda Grand Hotel bespoke vector illustrations (Panda Chef + 12 dish illustrations)
 
-const INK = '#3A261A'
-const PATCH = '#2E231D'
+const INK = '#292929'
+const PATCH = '#252525'
 
 export function Panda({ wink = false }: { wink?: boolean }) {
   return (
@@ -14,12 +14,12 @@ export function Panda({ wink = false }: { wink?: boolean }) {
       {/* Panda ears */}
       <circle cx="20" cy="31" r="10.5" fill={PATCH} stroke={INK} strokeWidth="2.8" />
       <circle cx="60" cy="31" r="10.5" fill={PATCH} stroke={INK} strokeWidth="2.8" />
-      <circle cx="20" cy="31" r="4.2" fill="#5A4539" />
-      <circle cx="60" cy="31" r="4.2" fill="#5A4539" />
+      <circle cx="20" cy="31" r="4.2" fill="#474747" />
+      <circle cx="60" cy="31" r="4.2" fill="#474747" />
       {/* Panda head */}
       <path
         d="M14 48C14 33 25 25 40 25s26 8 26 23c0 14.5-9.5 22-26 22S14 62.5 14 48Z"
-        fill="#FFFDF9"
+        fill="#fff"
         stroke={INK}
         strokeWidth="2.8"
         strokeLinejoin="round"
@@ -42,24 +42,24 @@ export function Panda({ wink = false }: { wink?: boolean }) {
         fill={PATCH}
       />
       {/* Eyes */}
-      <circle cx="29.5" cy="44" r="2.6" fill="#FFFDF9" />
-      <circle cx="30.2" cy="43.3" r="1" fill="#FFFDF9" />
+      <circle cx="29.5" cy="44" r="2.6" fill="#fff" />
+      <circle cx="30.2" cy="43.3" r="1" fill="#fff" />
       {wink ? (
         <path
           d="M48 44.5c1.8-2 4.6-2 6.4 0"
-          stroke="#FFFDF9"
+          stroke="#fff"
           strokeWidth="2.3"
           strokeLinecap="round"
         />
       ) : (
         <>
-          <circle cx="50.5" cy="44" r="2.6" fill="#FFFDF9" />
-          <circle cx="51.2" cy="43.3" r="1" fill="#FFFDF9" />
+          <circle cx="50.5" cy="44" r="2.6" fill="#fff" />
+          <circle cx="51.2" cy="43.3" r="1" fill="#fff" />
         </>
       )}
       {/* Rosy cheeks */}
-      <ellipse cx="22.5" cy="54.5" rx="4.4" ry="2.5" fill="#F28A68" opacity=".78" />
-      <ellipse cx="57.5" cy="54.5" rx="4.4" ry="2.5" fill="#F28A68" opacity=".78" />
+      <ellipse cx="22.5" cy="54.5" rx="4.8" ry="3" fill="#ff8da6" />
+      <ellipse cx="57.5" cy="54.5" rx="4.8" ry="3" fill="#ff8da6" />
       {/* Nose & smile */}
       <ellipse cx="40" cy="52" rx="4.2" ry="2.8" fill={PATCH} />
       <path
@@ -72,7 +72,7 @@ export function Panda({ wink = false }: { wink?: boolean }) {
       {/* Chef hat */}
       <path
         d="M26 27.5v-6.5c-6.2-1.2-4.8-11 2.8-9.2 3.8-5.4 18.6-5.4 22.4 0 7.6-1.8 9 8 2.8 9.2v6.5Z"
-        fill="#FFFDF9"
+        fill="#fff"
         stroke={INK}
         strokeWidth="2.6"
         strokeLinejoin="round"
