@@ -1,3 +1,4 @@
+import { SkinPicker } from './Skin'
 import { useState, useEffect } from 'react'
 import {
   ArrowLeft,
@@ -555,6 +556,7 @@ export function ChefMenu({
             </span>
             大厨加菜
           </div>
+          <SkinPicker />
           <button className="manage-link" onClick={exit}>
             <ArrowLeft size={16} />
             回厨房

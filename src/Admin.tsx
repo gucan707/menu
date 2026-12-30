@@ -1,3 +1,4 @@
+import { SkinPicker } from './Skin'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -137,6 +138,7 @@ export default function Admin({ say }: { say: Message }) {
           </span>
           熊猫大酒楼 · 厨房
         </a>
+        <SkinPicker />
         <a className="manage-link" href="/">
           <ArrowLeft size={16} />
           回菜单

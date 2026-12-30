@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { Art } from './Art'
-import type { Dish, GuestData, Catalog } from './shared'
+import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
+import { useSkin } from './Skin'
 
 const padNumber = (n: number) => String(n).padStart(2, '0')
 
@@ -46,11 +47,106 @@ export function Categories({
   )
 }
 
+type Facet = {
+  kind: 'all' | 'picked' | 'spice' | 'special' | 'food'
+  name?: string
+}
+function spicy(d: Dish) {
+  return d.options.some((o) => o.name.includes('辣'))
+}
+function FilterPanel({
+  hasOrders,
+  dishes,
+  search,
+  facet,
+  apply,
+  close,
+}: {
+  hasOrders: boolean
+  dishes: Dish[]
+  search: string
+  facet: Facet
+  apply: (q: string, f: Facet) => void
+  close: () => void
+}) {
+  const [q, setQ] = useState(search)
+  const [active, setActive] = useState(facet)
+  const foods = new Map<string, number>()
+  for (const d of dishes)
+    for (const i of d.ingredients)
+      foods.set(i.name, (foods.get(i.name) ?? 0) + 1)
+  const choices = [...foods.keys()].sort(
+    (a, b) => foods.get(b)! - foods.get(a)!,
+  )
+  const chip = (f: Facet, title: string) => (
+    <button
+      type="button"
+      key={f.kind + title}
+      aria-pressed={f.kind === active.kind && f.name === active.name}
+      onClick={() => setActive(f)}
+    >
+      {title}
+    </button>
+  )
+  return (
+    <Sheet title="筛菜" close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          apply(q, active)
+        }}
+      >
+        <div className="body facets">
+          <input
+            type="search"
+            aria-label="搜菜名或食材"
+            placeholder="搜菜名或食材"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <div className="chips">
+            {chip({ kind: 'all' }, '全部')}
+            {chip({ kind: 'special' }, '招牌菜')}
+            {hasOrders && chip({ kind: 'picked' }, '同桌已点')}
+            {chip({ kind: 'spice' }, '辣度可选')}
+          </div>
+          <h3>按食材筛选</h3>
+          <div className="chips">
+            {choices.map((name) => chip({ kind: 'food', name }, name))}
+          </div>
+        </div>
+        <footer>
+          <button
+            type="button"
+            className="soft"
+            onClick={() => apply('', { kind: 'all' })}
+          >
+            重置
+          </button>
+          <button type="submit" className="primary grow">
+            查看菜品
+          </button>
+        </footer>
+      </form>
+    </Sheet>
+  )
+}
+
 export function useDishFilters() {
   const [cat, setCat] = useState(0)
   const [search, setSearch] = useState('')
   const [searching, setSearching] = useState(false)
-  return { cat, setCat, search, setSearch, searching, setSearching }
+  const [facet, setFacet] = useState<Facet>({ kind: 'all' })
+  return {
+    cat,
+    setCat,
+    search,
+    setSearch,
+    searching,
+    setSearching,
+    facet,
+    setFacet,
+  }
 }
 
 export function DishBrowser({
@@ -75,19 +171,35 @@ export function DishBrowser({
   chef?: boolean
 }) {
   const { cat, setCat, search, setSearch, searching, setSearching } = filters
+  const skin = useSkin()
+  const alt = skin !== 'classic'
+  const { facet, setFacet } = filters
+  const [filterOpen, setFilterOpen] = useState(false)
   const rail = useRef<HTMLDivElement>(null)
   const catalog = useRef<HTMLElement>(null)
   const [slide, setSlide] = useState(0)
   const q = search.trim().toLowerCase()
+  const orderCounts = new Map(counts.map((item) => [item.id, item.count]))
   const featured = dishes.filter((d) => d.featured)
-  const matches = dishes.filter(
-    (d) =>
+  const matches = dishes.filter((d) => {
+    if (alt) {
+      if (
+        facet.kind === 'food' &&
+        !d.ingredients.some((i) => i.name === facet.name)
+      )
+        return false
+      if (facet.kind === 'special' && !d.featured) return false
+      if (facet.kind === 'picked' && !orderCounts.get(d.id)) return false
+      if (facet.kind === 'spice' && !spicy(d)) return false
+    }
+    return (
       !q ||
       [d.name, d.intro, ...d.ingredients.map((i) => i.name)]
         .join(' ')
         .toLowerCase()
-        .includes(q),
-  )
+        .includes(q)
+    )
+  })
   const groups = categories.map((c) => ({
     ...c,
     items: matches.filter((d) => d.category === c.id),
@@ -99,8 +211,8 @@ export function DishBrowser({
   const sections = groups.filter(
     (g) => g.items.length && (!cat || g.id === cat),
   )
-  const picks = !chef && !q && !cat && featured.length > 0
-  const orderCounts = new Map(counts.map((item) => [item.id, item.count]))
+  const picks = !alt && !chef && !q && !cat && featured.length > 0
+  const activeFilter = alt && (facet.kind !== 'all' || (skin === 'pop' && q))
 
   function choose(id: number) {
     setCat(id)
@@ -149,9 +261,12 @@ export function DishBrowser({
           onClick={() => setCurrent(d)}
         />
         <div className={feature ? 'feat-art' : 'dish-thumb'}>
-          <Art {...d} preview={feature ? 480 : 240} />
+          <Art {...d} preview={feature || skin === 'pop' ? 480 : 240} />
           {feature && (
             <span className="plate-number">{padNumber(index + 1)}</span>
+          )}
+          {skin === 'pop' && d.featured && (
+            <span className="special-mark">招牌</span>
           )}
           {count > 0 && (
             <span className="plate-count" aria-hidden="true">
@@ -160,10 +275,16 @@ export function DishBrowser({
           )}
         </div>
         <div className="dish-body">
-          <h3>{d.name}</h3>
+          <h3>
+            {d.name}
+            {skin === 'draft' && d.featured && (
+              <span className="special-mark">招牌</span>
+            )}
+            {alt && spicy(d) && <span className="heat-mark">可选辣</span>}
+          </h3>
           {alert && <div className="taste-warning">{alert}</div>}
-          {sub && <div className="dish-meta">{sub}</div>}
-          {!feature && detail && (
+          {(!alt || chef) && sub && <div className="dish-meta">{sub}</div>}
+          {!feature && detail && (skin !== 'pop' || chef) && (
             <p
               className={
                 selectedFlavor ? 'dish-desc selected-flavor' : 'dish-desc'
@@ -176,7 +297,15 @@ export function DishBrowser({
             <div className="chosen-pill">{picked}</div>
           )}
           <div className="dish-foot">
-            <span>{feature ? picked || d.intro : tag}</span>
+            <span>
+              {alt
+                ? chef
+                  ? ''
+                  : (skin === 'pop' && picked) || sub
+                : feature
+                  ? picked || d.intro
+                  : tag}
+            </span>
             {renderAction(d)}
           </div>
         </div>
@@ -186,7 +315,23 @@ export function DishBrowser({
 
   return (
     <>
-      {(chef || searching || search) && (
+      {filterOpen && (
+        <FilterPanel
+          hasOrders={orderCounts.size > 0}
+          dishes={dishes}
+          search={search}
+          facet={facet}
+          close={() => setFilterOpen(false)}
+          apply={(s, f) => {
+            setFacet(f)
+            setSearch(s)
+            setSearching(false)
+            setFilterOpen(false)
+            choose(0)
+          }}
+        />
+      )}
+      {skin !== 'pop' && (chef || searching || search) && (
         <div className="catalog-search">
           <Search size={16} />
           <input
@@ -281,18 +426,63 @@ export function DishBrowser({
               aria-pressed={c.id === cat}
               onClick={() => choose(c.id)}
             >
-              <span>{padNumber(i)}</span>
-              {c.name}
+              {!alt && <span>{padNumber(i)}</span>}
+              {alt && !i ? '全部' : c.name}
+              {alt && (skin === 'draft' || !i) && (
+                <span>
+                  {padNumber(i ? groups[i - 1].items.length : matches.length)}
+                </span>
+              )}
             </button>
           ))}
+          {alt && (
+            <button
+              className="filter-launch"
+              aria-label="筛菜"
+              aria-haspopup="dialog"
+              data-active={!!activeFilter}
+              onClick={() => setFilterOpen(true)}
+            >
+              <Search size={13} />
+              {skin === 'draft' ? '食材' : '筛菜'}
+            </button>
+          )}
         </nav>
         <div className="menu-column">
+          {activeFilter && (
+            <button
+              className="clear-filter"
+              onClick={() => {
+                setFacet({ kind: 'all' })
+                setSearch('')
+                choose(0)
+              }}
+            >
+              {[
+                skin === 'pop' && q,
+                facet.name ||
+                  {
+                    special: '招牌菜',
+                    picked: '同桌已点',
+                    spice: '辣度可选',
+                    all: '',
+                    food: '',
+                  }[facet.kind],
+              ]
+                .filter(Boolean)
+                .join(' · ')}{' '}
+              <X size={12} />
+            </button>
+          )}
           {sections.map((group) => (
             <section key={group.id}>
               <div className="cat-divider">
+                {skin === 'draft' && (
+                  <span>{padNumber(groups.indexOf(group) + 1)}</span>
+                )}
                 <h2>{group.name}</h2>
                 <span>
-                  {padNumber(groups.indexOf(group) + 1)} /{' '}
+                  {!alt && padNumber(groups.indexOf(group) + 1) + ' / '}
                   {padNumber(group.items.length)}
                 </span>
               </div>
@@ -308,6 +498,7 @@ export function DishBrowser({
                 className="soft"
                 onClick={() => {
                   setSearch('')
+                  setFacet({ kind: 'all' })
                   choose(0)
                 }}
               >

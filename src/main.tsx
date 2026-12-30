@@ -37,6 +37,8 @@ import {
 } from './guestOrders'
 import './style.css'
 import './catalog.css'
+import { SkinPicker, SkinProvider, useSkin } from './Skin'
+import './skins.css'
 
 const Admin = lazy(() => import('./Admin'))
 const invite = location.pathname.startsWith('/i/')
@@ -76,7 +78,7 @@ function App() {
     timer.current = window.setTimeout(() => setTip(''), 2800)
   }
   return (
-    <>
+    <SkinProvider say={say}>
       {location.pathname === '/admin' ? (
         <Suspense fallback={<p className="empty">正在打开厨房…</p>}>
           <Admin say={say} />
@@ -87,7 +89,7 @@ function App() {
       <div id="toast" role="status" className={tip ? 'visible' : ''}>
         {tip}
       </div>
-    </>
+    </SkinProvider>
   )
 }
 
@@ -190,6 +192,9 @@ function Menu({ say }: { say: Message }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState<{ title: string; token: string }>()
+  const skin = useSkin()
+  const compact = skin !== 'classic'
+  const [showQuote, setShowQuote] = useState(false)
   const [quote, setQuote] = useState(() =>
     data ? pickRandomQuote(data.quotes?.length ? data.quotes : FALLBACK_QUOTES) : '',
   )
@@ -307,6 +312,7 @@ function Menu({ say }: { say: Message }) {
       setRemoved(undefined)
       setSearch('')
       setCat(0)
+      filters.setFacet({ kind: 'all' })
       filters.setSearching(false)
       refresh()
     } catch (e) {
@@ -340,7 +346,7 @@ function Menu({ say }: { say: Message }) {
         onClick={() => add(d)}
       >
         {picked ? <Check size={13} /> : <Plus size={13} />}
-        {label}
+        <span>{label}</span>
       </button>
     )
   }
@@ -349,52 +355,88 @@ function Menu({ say }: { say: Message }) {
     <>
       <header className="menu-header" ref={header}>
         <div className="masthead">
+          {compact && (
+            <button
+              className="quote-mark"
+              aria-label="大厨语录"
+              onClick={() => setShowQuote(true)}
+            >
+              <span className="panda-frame">
+                <Panda />
+              </span>
+            </button>
+          )}
           <button
             className="wordmark"
             aria-label="熊猫大酒楼，返回全部菜品"
             onClick={() => {
               go(0)
               setCat(0)
+              filters.setFacet({ kind: 'all' })
               setSearch('')
               filters.setSearching(false)
             }}
           >
-            <span className="panda-frame">
-              <Panda />
-            </span>
+            {!compact && (
+              <span className="panda-frame">
+                <Panda />
+              </span>
+            )}
             熊猫大酒楼
+            {compact && meal && (
+              <small>
+                {meal.title} · {meal.opened ? partySize(meal.guests) : '已截止'}
+              </small>
+            )}
           </button>
           <nav aria-label="主导航">
             {tab !== 0 ? (
               <button onClick={() => go(0)}>菜单</button>
             ) : (
-              <button
-                aria-label="搜索菜品"
-                aria-expanded={filters.searching}
-                onClick={() => {
-                  if (filters.searching) setSearch('')
-                  filters.setSearching(!filters.searching)
-                  window.scrollTo(0, 0)
-                }}
-              >
-                <Search size={17} />
-              </button>
+              skin !== 'pop' && (
+                <button
+                  aria-label="搜索菜品"
+                  aria-expanded={filters.searching}
+                  onClick={() => {
+                    if (filters.searching) setSearch('')
+                    filters.setSearching(!filters.searching)
+                    window.scrollTo(0, 0)
+                  }}
+                >
+                  <Search size={17} />
+                </button>
+              )
             )}
             {meal && (
-              <button aria-pressed={tab === 1} onClick={() => go(1)}>
-                大家想吃
+              <button
+                className="table-tab"
+                aria-label="大家想吃"
+                aria-pressed={tab === 1}
+                onClick={() => go(1)}
+              >
+                {compact ? (
+                  <>{total > 0 && <span>{total}</span>}同桌</>
+                ) : (
+                  '大家想吃'
+                )}
               </button>
             )}
-            <button aria-pressed={tab === 2} onClick={() => go(2)}>
-              订单
+            <button
+              aria-label="订单"
+              title="订单"
+              aria-pressed={tab === 2}
+              onClick={() => go(2)}
+            >
+              {compact ? <ReceiptText size={17} /> : '订单'}
             </button>
+            <SkinPicker />
             <a href="/admin" title="厨房管理" aria-label="厨房管理">
               <ChefHat size={18} />
               <span>厨房</span>
             </a>
           </nav>
         </div>
-        {meal && (
+        {meal && (!compact || tab !== 0) && (
           <div className="menu-info">
             <span>
               <i className={meal.opened ? 'live-dot' : 'live-dot closed'} />
@@ -404,13 +446,26 @@ function Menu({ say }: { say: Message }) {
             <button onClick={() => go(1)}>{total} 份点单</button>
           </div>
         )}
-        {tab === 0 && (
+        {!compact && tab === 0 && (
           <div className="menu-info menu-quote">
             <span>{quote || FALLBACK_QUOTES[0]}</span>
             <button onClick={rollQuote}>换一句</button>
           </div>
         )}
       </header>
+      {showQuote && (
+        <Sheet title="大厨语录" close={() => setShowQuote(false)}>
+          <div className="body quote-sheet">
+            <span className="panda-frame">
+              <Panda wink />
+            </span>
+            <p aria-live="polite">{quote}</p>
+            <button className="soft" onClick={rollQuote}>
+              换一句
+            </button>
+          </div>
+        </Sheet>
+      )}
 
       <div
         ref={restaurant}
@@ -567,13 +622,25 @@ function Menu({ say }: { say: Message }) {
             </div>
             <button className="basket" onClick={() => setCheckout(true)}>
               <b key={cart.length} aria-live="polite">
-                {!cart.length && !meal
-                  ? '下单后可邀请朋友一起点'
-                  : `已选 ${cart.length} 道菜`}
+                {compact ? (
+                  <>
+                    已选 <em>{String(cart.length).padStart(2, '0')}</em> 道
+                    <i aria-hidden="true" />
+                  </>
+                ) : !cart.length && !meal ? (
+                  '下单后可邀请朋友一起点'
+                ) : (
+                  `已选 ${cart.length} 道菜`
+                )}
               </b>
               <span className="spacer" />
               <span className="checkout-btn">
-                查看点菜单 <ArrowRight size={15} />
+                {skin === 'draft'
+                  ? '核对菜单'
+                  : skin === 'pop'
+                    ? '查看菜单'
+                    : '查看点菜单'}{' '}
+                <ArrowRight size={15} />
               </span>
             </button>
           </aside>
