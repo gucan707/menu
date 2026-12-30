@@ -1,3 +1,4 @@
+import json
 import re
 import tempfile
 import unittest
@@ -30,6 +31,24 @@ class MenuTest(unittest.TestCase):
 
     def login(self):
         self.assertEqual(self.c.post("/api/login", json={"password": ""}).status_code, 200)
+
+    def test_guest_html_matches_live_menu_and_isolates_invitations(self):
+        with patch.object(main, "ROOT", main.DATA):
+            (main.DATA / "dist").mkdir()
+            (main.DATA / "dist/index.html").write_text("<body></body>")
+            for path, token in [("/?token=demo", ""), ("/i/demo", "demo")]:
+                page = self.c.get(path)
+                self.assertEqual(page.headers["cache-control"], "no-store")
+                seed = re.search(r'id="menu-data">(.*?)</script>', page.text)
+                self.assertIsNotNone(seed)
+                self.assertEqual(json.loads(seed[1]), self.c.get("/api/menu?token=" + token).json())
+            for path in ("/admin", "/i/no-such-invite"):
+                self.assertNotIn("menu-data", self.c.get(path).text)
+            special = {"quotes": ["</ScRiPt><script>alert(1)</script>&菜"]}
+            with patch.object(main, "browse", return_value=special):
+                page = self.c.get("/").text
+                self.assertEqual(page.lower().count("<script"), 1)
+                self.assertEqual(json.loads(re.search(r'id="menu-data">(.*?)</script>', page)[1]), special)
 
     def test_cdn_requires_verified_build_and_live_switch(self):
         root = main.DATA / "release"

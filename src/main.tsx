@@ -141,8 +141,26 @@ function OrderEmpty({
   )
 }
 
+function initialMenu(): GuestData | undefined {
+  const raw = document.getElementById('menu-data')?.textContent
+  if (!raw) return
+  try {
+    const data: GuestData = JSON.parse(raw)
+    if (
+      Array.isArray(data.categories) &&
+      Array.isArray(data.dishes) &&
+      Array.isArray(data.counts) &&
+      Array.isArray(data.quotes) &&
+      (invite ? data.meal?.token === invite : data.meal === null)
+    ) return data
+  } catch {
+    // Older or incomplete HTML can still load via the live API.
+  }
+}
+
 function Menu({ say }: { say: Message }) {
-  const [data, setData] = useState<GuestData>()
+  const [data, setData] = useState(initialMenu)
+  const skipFirstFetch = useRef(!!data)
   const [error, setError] = useState('')
   const [tab, setTab] = useState(0)
   const header = useRef<HTMLElement>(null)
@@ -172,7 +190,9 @@ function Menu({ say }: { say: Message }) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState<{ title: string; token: string }>()
-  const [quote, setQuote] = useState('')
+  const [quote, setQuote] = useState(() =>
+    data ? pickRandomQuote(data.quotes?.length ? data.quotes : FALLBACK_QUOTES) : '',
+  )
 
   async function refresh() {
     try {
@@ -196,7 +216,8 @@ function Menu({ say }: { say: Message }) {
 
   useEffect(() => {
     if (tab === 2) return
-    refresh()
+    if (!skipFirstFetch.current) refresh()
+    skipFirstFetch.current = false
     const poll = window.setInterval(() => {
       if (!document.hidden) refresh()
     }, 30000)

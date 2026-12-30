@@ -783,15 +783,32 @@ def page(request: Request):
             (ROOT / ".cdn-ready").is_file() and CDN_SWITCH.is_file()
             and (ROOT / "dist-cdn/index.html").is_file()):
         entry = ROOT / "dist-cdn/index.html"
-    response = FileResponse(entry, headers={"Cache-Control": "no-store"})
-    if request.url.path != "/admin":
-        cookie = "menu_visit" if DEMO else "__Host-menu-visit"
-        old = request.cookies.get(cookie, "")
-        try:
-            visitor = request.app.state.ops.visit(old)
-            if old != visitor:
-                response.set_cookie(cookie, visitor, max_age=30 * 86400, secure=not DEMO,
-                                    httponly=True, samesite="lax")
-        except sqlite3.Error:
-            pass  # Counters should not prevent guests opening the menu.
+    headers = {"Cache-Control": "no-store"}
+    if request.url.path == "/admin":
+        return FileResponse(entry, headers=headers)
+
+    html = entry.read_text(encoding="utf-8")
+    try:
+        data = browse(request.path_params.get("invite", ""))
+        # Even inert JSON script blocks terminate at a literal </script>.
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        payload = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+        html = html.replace("</body>", f'<script type="application/json" id="menu-data">{payload}</script></body>', 1)
+    except (HTTPException, sqlite3.Error, ValueError):
+        # Let the usual API path handle expired invitations or transient failures.
+        pass
+    response = Response(html, media_type="text/html", headers=headers)
+    record_visit(request, response)
     return response
+
+
+def record_visit(request: Request, response: Response):
+    cookie = "menu_visit" if DEMO else "__Host-menu-visit"
+    old = request.cookies.get(cookie, "")
+    try:
+        visitor = request.app.state.ops.visit(old)
+        if old != visitor:
+            response.set_cookie(cookie, visitor, max_age=30 * 86400, secure=not DEMO,
+                                httponly=True, samesite="lax")
+    except sqlite3.Error:
+        pass  # Counters should not prevent guests opening the menu.

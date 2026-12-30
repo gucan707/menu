@@ -6,6 +6,8 @@
 
 [电脑端预览](docs/desktop.png) · MIT · React + TypeScript + FastAPI + SQLite
 
+客人打开首页就能随网页收到菜单。邀请链接只带这一桌的实时信息，后台不带点单数据。页面打开后继续定时更新。部署时请留意[首屏和缓存检查](docs/operations.md)。
+
 ## 先在本机体验
 
 建议使用 Node.js 22 的最新补丁版和 Python 3.11 或 3.12。以下命令适用于 macOS 和 Linux。
