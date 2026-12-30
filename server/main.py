@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import smtplib
 import sqlite3
@@ -35,6 +36,8 @@ DEMO = os.getenv("MENU_DEMO") == "1" and not PASSWORD
 DATA = Path(os.getenv("MENU_DATA", ROOT / "data" / ("demo" if DEMO else "live"))).resolve()
 MAIL = all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO"))
 COOKIE = "menu_demo" if DEMO else "__Host-menu"
+# Vite emits content-hashed files. Never apply this policy to HTML or API responses.
+VERSIONED_ASSET = re.compile(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|ico)")
 limits = defaultdict(deque)
 limit_lock = threading.Lock()
 
@@ -210,6 +213,8 @@ async def protect(request: Request, call_next):
     resp.headers["X-Frame-Options"] = "DENY"
     if request.url.path.startswith("/api"):
         resp.headers["Cache-Control"] = "no-store"
+    elif resp.status_code in (200, 304) and VERSIONED_ASSET.fullmatch(request.url.path):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
 
 
@@ -759,6 +764,12 @@ app.include_router(manage)
 app.mount("/pictures", StaticFiles(directory=DATA / "pictures", check_dir=False))
 if (ROOT / "dist").is_dir():
     app.mount("/assets", StaticFiles(directory=ROOT / "dist/assets"))
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(ROOT / "src/favicon.ico", media_type="image/x-icon",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/")

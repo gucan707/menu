@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,33 @@ class MenuTest(unittest.TestCase):
 
     def login(self):
         self.assertEqual(self.c.post("/api/login", json={"password": ""}).status_code, 200)
+
+    def test_favicon_and_private_cache_policy(self):
+        icon = self.c.get("/favicon.ico")
+        self.assertEqual(icon.status_code, 200)
+        self.assertEqual(icon.headers["content-type"], "image/x-icon")
+        self.assertEqual(icon.content[:4], b"\x00\x00\x01\x00")
+        self.assertEqual(icon.headers["cache-control"], "public, max-age=86400")
+        for path in ("/api/menu", "/api/menu?token=demo", "/api/session", "/api/admin/data"):
+            self.assertEqual(self.c.get(path).headers["cache-control"], "no-store", path)
+
+    @unittest.skipUnless((main.ROOT / "dist/index.html").exists(), "run npm run build first")
+    def test_only_versioned_assets_are_immutable(self):
+        for path in ("/", "/admin", "/i/demo"):
+            page = self.c.get(path)
+            self.assertEqual(page.headers["cache-control"], "no-store", path)
+        assets = re.findall(r'"/assets/([^"]+)"', page.text)
+        self.assertTrue({"js", "css", "ico"}.issubset({a.split(".")[-1] for a in assets}))
+        for name in assets:
+            path = "/assets/" + name
+            asset = self.c.get(path)
+            self.assertEqual(asset.status_code, 200, path)
+            self.assertEqual(asset.headers["cache-control"], "public, max-age=31536000, immutable", path)
+            if name.endswith(".ico"):
+                self.assertEqual(asset.content, self.c.get("/favicon.ico").content)
+        missing = self.c.get("/assets/missing-12345678.js")
+        self.assertEqual(missing.status_code, 404)
+        self.assertNotIn("immutable", missing.headers.get("cache-control", ""))
 
     def test_login_rate_limit(self):
         for _ in range(8):
