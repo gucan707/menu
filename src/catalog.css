@@ -465,6 +465,9 @@
 .chef .dish-row .dish-thumb {
   max-height: 120px;
 }
+.photo img[data-src]:not([src]) {
+  visibility: hidden;
+}
 .dish-row .dish-thumb .art {
   position: absolute;
   inset: 0;

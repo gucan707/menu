@@ -1,5 +1,13 @@
 import { createRoot } from 'react-dom/client'
-import { lazy, Suspense, useEffect, useState, useRef } from 'react'
+import {
+  memo,
+  useCallback,
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  useRef,
+} from 'react'
 import {
   Check,
   ChefHat,
@@ -23,7 +31,6 @@ import {
   OrderView,
   type Dish,
   type Message,
-  type GuestData,
 } from './shared'
 import { Panda, Art } from './Art'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
@@ -35,32 +42,21 @@ import {
   withReceipt,
   type Pick,
 } from './guestOrders'
+import { useGuestMenu } from './useGuestMenu'
 import './style.css'
 import './catalog.css'
 import { SkinPicker, SkinProvider, useSkin } from './Skin'
 import './skins.css'
 
+const GuestCatalog = memo(DishBrowser)
 const Admin = lazy(() => import('./Admin'))
 const invite = location.pathname.startsWith('/i/')
   ? location.pathname.slice(3)
   : ''
-const FALLBACK_QUOTES = [
-  '本店荣获我家客厅米其林零星推荐',
-  '欢迎光临熊猫大酒楼，本店免单，但洗碗名额有限，先到先得',
-  '本店所有菜品均采用大概、好像、差不多精准调味法',
-]
-
 const cartStore = guestCart(invite)
 
 function hasRequired(d: Dish) {
   return d.options.some((o) => o.required)
-}
-function pickRandomQuote(pool: string[], prev?: string) {
-  const list = pool.length ? pool : FALLBACK_QUOTES
-  if (list.length === 1) return list[0]
-  const candidates = list.filter((q) => q !== prev)
-  const source = candidates.length ? candidates : list
-  return source[Math.floor(Math.random() * source.length)]
 }
 function shortAnswers(item: Pick) {
   return Object.entries(item.answers)
@@ -143,28 +139,9 @@ function OrderEmpty({
   )
 }
 
-function initialMenu(): GuestData | undefined {
-  const raw = document.getElementById('menu-data')?.textContent
-  if (!raw) return
-  try {
-    const data: GuestData = JSON.parse(raw)
-    if (
-      Array.isArray(data.categories) &&
-      Array.isArray(data.dishes) &&
-      Array.isArray(data.counts) &&
-      Array.isArray(data.quotes) &&
-      (invite ? data.meal?.token === invite : data.meal === null)
-    ) return data
-  } catch {
-    // Older or incomplete HTML can still load via the live API.
-  }
-}
-
 function Menu({ say }: { say: Message }) {
-  const [data, setData] = useState(initialMenu)
-  const skipFirstFetch = useRef(!!data)
-  const [error, setError] = useState('')
   const [tab, setTab] = useState(0)
+  const { data, error, refresh, quote, rollQuote } = useGuestMenu(invite, tab)
   const header = useRef<HTMLElement>(null)
   const restaurant = useRef<HTMLDivElement>(null)
   const ready = !!data
@@ -195,57 +172,56 @@ function Menu({ say }: { say: Message }) {
   const skin = useSkin()
   const compact = skin !== 'classic'
   const [showQuote, setShowQuote] = useState(false)
-  const [quote, setQuote] = useState(() =>
-    data ? pickRandomQuote(data.quotes?.length ? data.quotes : FALLBACK_QUOTES) : '',
-  )
-
-  async function refresh() {
-    try {
-      const result = await api<GuestData>(
-        'menu?token=' + encodeURIComponent(invite),
-      )
-      setData(result)
-      setQuote((prev) => {
-        const pool = result.quotes?.length ? result.quotes : FALLBACK_QUOTES
-        return prev && pool.includes(prev) ? prev : pickRandomQuote(pool)
-      })
-      setError('')
-    } catch (e) {
-      setError(
-        e instanceof TypeError
-          ? '暂时无法连接菜单，请检查网络后重试。'
-          : (e as Error).message,
-      )
-    }
-  }
-
-  useEffect(() => {
-    if (tab === 2) return
-    if (!skipFirstFetch.current) refresh()
-    skipFirstFetch.current = false
-    const poll = window.setInterval(() => {
-      if (!document.hidden) refresh()
-    }, 30000)
-    return () => clearInterval(poll)
-  }, [tab])
-
-  function rollQuote() {
-    const pool = data?.quotes?.length ? data.quotes : FALLBACK_QUOTES
-    setQuote((prev) => pickRandomQuote(pool, prev))
-  }
-
-  function updateCart(next: Pick[]) {
+  // Keep the catalogue stable while typing in the checkout form.
+  const updateCart = useCallback((next: Pick[]) => {
     setDraft(cartStore.replace(next))
     setProblem('')
-  }
-
+  }, [])
+  const selection = useCallback(
+    (id: number) => {
+      const pick = cart.find((item) => item.id === id)
+      return pick ? shortAnswers(pick) || '默认口味 · 可改' : undefined
+    },
+    [cart],
+  )
   const canOrder = invite ? !!data?.meal?.opened : !!data
-  function add(d: Dish) {
-    if (!canOrder || hasRequired(d) || cart.some((x) => x.id === d.id))
-      return setCurrent(d)
-    setRemoved(undefined)
-    updateCart([...cart, { id: d.id, answers: {} }])
-  }
+  const renderAction = useCallback(
+    (d: Dish, follow = false) => {
+      if (!canOrder) return null
+      const picked = cart.some((item) => item.id === d.id)
+      const label = picked
+        ? '已选'
+        : hasRequired(d)
+          ? '选口味'
+          : follow
+            ? '我也要'
+            : '加入'
+      return (
+        <button
+          type="button"
+          className={
+            'quick' + (picked ? ' picked' : '') + (label ? ' spec' : '')
+          }
+          aria-label={
+            picked
+              ? '修改' + d.name + '口味'
+              : label === '加入'
+                ? '加入' + d.name
+                : d.name + '，' + label
+          }
+          onClick={() => {
+            if (picked || hasRequired(d)) return setCurrent(d)
+            setRemoved(undefined)
+            updateCart([...cart, { id: d.id, answers: {} }])
+          }}
+        >
+          {picked ? <Check size={13} /> : <Plus size={13} />}
+          <span>{label}</span>
+        </button>
+      )
+    },
+    [canOrder, cart, updateCart],
+  )
   function remove(id: number) {
     const index = cart.findIndex((x) => x.id === id)
     if (index < 0) return
@@ -320,35 +296,6 @@ function Menu({ say }: { say: Message }) {
     } finally {
       setBusy(false)
     }
-  }
-
-  function renderAction(d: Dish, follow = false) {
-    if (!canOrder) return null
-    const picked = !!selected(d.id)
-    const label = picked
-      ? '已选'
-      : hasRequired(d)
-        ? '选口味'
-        : follow
-          ? '我也要'
-          : '加入'
-    return (
-      <button
-        type="button"
-        className={'quick' + (picked ? ' picked' : '') + (label ? ' spec' : '')}
-        aria-label={
-          picked
-            ? '修改' + d.name + '口味'
-            : label === '加入'
-              ? '加入' + d.name
-              : d.name + '，' + label
-        }
-        onClick={() => add(d)}
-      >
-        {picked ? <Check size={13} /> : <Plus size={13} />}
-        <span>{label}</span>
-      </button>
-    )
   }
 
   return (
@@ -448,7 +395,7 @@ function Menu({ say }: { say: Message }) {
         )}
         {!compact && tab === 0 && (
           <div className="menu-info menu-quote">
-            <span>{quote || FALLBACK_QUOTES[0]}</span>
+            <span>{quote}</span>
             <button onClick={rollQuote}>换一句</button>
           </div>
         )}
@@ -482,19 +429,14 @@ function Menu({ say }: { say: Message }) {
           )}
 
           {tab === 0 && (
-            <DishBrowser
+            <GuestCatalog
               categories={categories}
               dishes={dishes}
               counts={counts}
               filters={filters}
               renderAction={renderAction}
               setCurrent={setCurrent}
-              selection={(id) => {
-                const pick = selected(id)
-                return pick
-                  ? shortAnswers(pick) || '默认口味 · 可改'
-                  : undefined
-              }}
+              selection={selection}
             />
           )}
           {tab === 1 && meal && (
@@ -527,7 +469,7 @@ function Menu({ say }: { say: Message }) {
                         onClick={() => setCurrent(target)}
                       >
                         <span className="mini">
-                          <Art {...target} />
+                          <Art {...target} preview={240} />
                         </span>
                         <span className="rank-copy">
                           <b>{c.name}</b>
@@ -689,7 +631,7 @@ function Menu({ say }: { say: Message }) {
                       onClick={() => setCurrent(dish(x.id))}
                     >
                       <div className="mini">
-                        <Art {...dish(x.id)} />
+                        <Art {...dish(x.id)} preview={240} />
                       </div>
                       <div>
                         <b>{dish(x.id)?.name || '该菜已下架，请移除'}</b>
@@ -804,7 +746,8 @@ function Customize({
   return (
     <Sheet
       title={d.name}
-      thumbnail={<Art {...d} />}
+      thumbnail={<Art {...d} preview={240} />}
+      fullImage={<Art {...d} />}
       subtitle={d.intro}
       close={close}
       dirty={JSON.stringify(answers) !== JSON.stringify(item?.answers || {})}

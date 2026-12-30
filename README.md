@@ -59,10 +59,10 @@ MENU_DEMO=1 python -m uvicorn server:app --host 127.0.0.1 --port 8787 --no-acces
 | 分类、菜谱、食材库、语录、饭局、订单和点菜时的菜名与选项快照、最终菜单、采购清单、发信队列 | `MENU_DATA/menu.db`，默认演示用 `data/demo`，正式用 `data/live` |
 | 应用设置、管理端设置的密码摘要、访问统计和备份索引 | `MENU_DATA/operations.db`，独立于菜单业务数据 |
 | 购物袋和「订单」回执 | 浏览器 localStorage。首页和各邀请链接分别保存购物袋，同一浏览器保留最近 80 份回执。清空本机记录不会取消服务器订单 |
-| 菜品图片 | 默认 `MENU_DATA/pictures`，可配置 TOS。示例插画由 `src/Art.tsx` 绘制 |
+| 菜品图片 | 默认 `MENU_DATA/pictures`，可配置 TOS。示例插画由 `src/DishIllustration.tsx` 按需加载 |
 | 数据导出 | 厨房「更多 → 导出数据」可下载完整 ZIP（`/api/admin/export.zip`）或仅下载 JSON（`/api/admin/export`） |
 
-ZIP 包含同一时刻的 SQLite 副本、业务数据 JSON、当前菜品引用的本地或 TOS 图片文件，以及带图片校验值的 `manifest.json`。若项目中有 `src/Art.tsx`，也会附上示例插画源码。读取图片失败会终止打包。未关联的旧图、访客浏览器里的回执和购物袋、服务器密钥不在导出范围内。
+ZIP 包含同一时刻的 SQLite 副本、业务数据 JSON、当前菜品引用的本地或 TOS 图片文件，以及带图片校验值的 `manifest.json`。内置插画和图片组件的源码放在 `illustrations/`。读取图片失败会终止打包。未关联的旧图、访客浏览器里的回执和购物袋、服务器密钥不在导出范围内。
 
 导出的数据库已清空登录会话并重置邀请口令、订单防重复提交凭据，原站不受影响。恢复副本后需要重新分享邀请链接，并先核对发信队列，避免重复通知。如需保留原链接，请使用[私有云备份](docs/operations.md#自动备份)。默认每 15 天备份一次，仅记录图片地址，可选包含图片原件。导出含私人留言，请妥善保管，不要把数据库、备份、个人配置或密钥提交到仓库。
 
@@ -99,6 +99,8 @@ ZIP 包含同一时刻的 SQLite 副本、业务数据 JSON、当前菜品引用
 
 | 要改的部分 | 入口 |
 |---|---|
+| 首屏数据、版本校验和菜单刷新 | [guest_payload.py](server/guest_payload.py)、[useGuestMenu.ts](src/useGuestMenu.ts) |
+| 菜品缩略图、原图回退和插画 | [Photo.tsx](src/Photo.tsx)、[Art.tsx](src/Art.tsx)、[DishIllustration.tsx](src/DishIllustration.tsx) |
 | 访客选菜、购物袋、下单重试和回执 | [main.tsx](src/main.tsx)、[guestOrders.ts](src/guestOrders.ts) |
 | 菜品浏览和口味选项，访客与大厨共用 | [DishBrowser.tsx](src/DishBrowser.tsx) |
 | 厨房、菜品编辑和食材库 | [Admin.tsx](src/Admin.tsx)、[DishEditor.tsx](src/DishEditor.tsx)、[Ingredients.tsx](src/Ingredients.tsx)、[pantry.py](server/pantry.py) |

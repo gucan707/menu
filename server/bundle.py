@@ -78,9 +78,10 @@ def write_bundle(directory, dest, read_data, stamp):
                 ) from None
             archive.writestr("pictures/" + name, raw)
             images.append(dict(name=name, bytes=len(raw), sha256=sha256(raw).hexdigest()))
-        art = ROOT / "src" / "Art.tsx"
-        if art.is_file():
-            archive.write(art, "illustrations/Art.tsx")
+        for source_name in ("Art.tsx", "DishIllustration.tsx", "Photo.tsx"):
+            art = ROOT / "src" / source_name
+            if art.is_file():
+                archive.write(art, "illustrations/" + source_name)
         manifest = dict(
             version=1,
             exportedAt=stamp.isoformat(),

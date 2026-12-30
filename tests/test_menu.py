@@ -50,6 +50,38 @@ class MenuTest(unittest.TestCase):
                 self.assertEqual(page.lower().count("<script"), 1)
                 self.assertEqual(json.loads(re.search(r'id="menu-data">(.*?)</script>', page)[1]), special)
 
+    def test_cover_hint_only_uses_trusted_cdn_thumbnails(self):
+        html = '<head><script src="https://static.xiong35.cn/apps/menu/assets/index.js"></script></head>'
+        name = 'a' * 32 + '.webp'
+        dish = dict(featured=True, category=3, url='https://tos.xiong35.cn/apps/menu/dishes/' + name)
+        data = dict(dishes=[dish], categories=[dict(id=3)])
+        cover = main.guest_payload.preload_cover
+        self.assertIn('https://static.xiong35.cn/apps/menu/images/480/' + name, cover(html, data))
+        self.assertEqual(cover('<head></head>', data), '<head></head>')
+        self.assertEqual(cover(html, {}), html)
+        for bad in (dict(featured=False), dict(category=5), dict(url=dish['url'] + '" onload="x')):
+            self.assertEqual(cover(html, dict(data, dishes=[{**dish, **bad}])), html)
+
+    def test_menu_revalidates_only_the_same_current_guest_view(self):
+        with patch.object(main, "ROOT", main.DATA):
+            (main.DATA / "dist").mkdir()
+            (main.DATA / "dist/index.html").write_text("<body></body>")
+            page = self.c.get("/i/demo").text
+        tag = self.c.get("/api/menu?token=demo").headers["etag"]
+        self.assertIn('data-version="' + tag[3:-1] + '"', page)
+        headers = {"If-None-Match": tag}
+        response = self.c.get("/api/menu?token=demo", headers=headers)
+        self.assertEqual(response.status_code, 304)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.content, b"")
+        self.assertEqual(self.c.get("/api/menu", headers=headers).status_code, 200)
+        self.assertEqual(self.c.get("/api/menu?token=invalid", headers=headers).status_code, 404)
+        self.assertEqual(self.order().status_code, 200)
+        changed = self.c.get("/api/menu?token=demo", headers=headers)
+        self.assertEqual(changed.status_code, 200)
+        self.assertNotEqual(changed.headers["etag"], tag)
+        self.assertEqual(changed.json()["total"], 1)
+
     def test_cdn_requires_verified_build_and_live_switch(self):
         root = main.DATA / "release"
         for name in ("dist", "dist-cdn"):

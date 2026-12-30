@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { Art } from './Art'
 import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
@@ -137,16 +137,19 @@ export function useDishFilters() {
   const [search, setSearch] = useState('')
   const [searching, setSearching] = useState(false)
   const [facet, setFacet] = useState<Facet>({ kind: 'all' })
-  return {
-    cat,
-    setCat,
-    search,
-    setSearch,
-    searching,
-    setSearching,
-    facet,
-    setFacet,
-  }
+  return useMemo(
+    () => ({
+      cat,
+      setCat,
+      search,
+      setSearch,
+      searching,
+      setSearching,
+      facet,
+      setFacet,
+    }),
+    [cat, search, searching, facet],
+  )
 }
 
 export function DishBrowser({
@@ -179,35 +182,42 @@ export function DishBrowser({
   const catalog = useRef<HTMLElement>(null)
   const [slide, setSlide] = useState(0)
   const q = search.trim().toLowerCase()
-  const orderCounts = new Map(counts.map((item) => [item.id, item.count]))
-  const featured = dishes.filter((d) => d.featured)
-  const matches = dishes.filter((d) => {
-    if (alt) {
-      if (
-        facet.kind === 'food' &&
-        !d.ingredients.some((i) => i.name === facet.name)
-      )
-        return false
-      if (facet.kind === 'special' && !d.featured) return false
-      if (facet.kind === 'picked' && !orderCounts.get(d.id)) return false
-      if (facet.kind === 'spice' && !spicy(d)) return false
-    }
-    return (
-      !q ||
-      [d.name, d.intro, ...d.ingredients.map((i) => i.name)]
-        .join(' ')
-        .toLowerCase()
-        .includes(q)
-    )
-  })
-  const groups = categories.map((c) => ({
-    ...c,
-    items: matches.filter((d) => d.category === c.id),
-  }))
-  const ungrouped = matches.filter(
-    (d) => !categories.some((c) => c.id === d.category),
+  const orderCounts = useMemo(
+    () => new Map(counts.map((item) => [item.id, item.count])),
+    [counts],
   )
-  if (ungrouped.length) groups.push({ id: -1, name: '其他', items: ungrouped })
+  const { featured, groups, matches } = useMemo(() => {
+    const featured = dishes.filter((d) => d.featured)
+    const matches = dishes.filter((d) => {
+      if (alt) {
+        if (
+          facet.kind === 'food' &&
+          !d.ingredients.some((i) => i.name === facet.name)
+        )
+          return false
+        if (facet.kind === 'special' && !d.featured) return false
+        if (facet.kind === 'picked' && !orderCounts.get(d.id)) return false
+        if (facet.kind === 'spice' && !spicy(d)) return false
+      }
+      return (
+        !q ||
+        [d.name, d.intro, ...d.ingredients.map((i) => i.name)]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+    })
+    const groups = categories.map((c) => ({
+      ...c,
+      items: matches.filter((d) => d.category === c.id),
+    }))
+    const ungrouped = matches.filter(
+      (d) => !categories.some((c) => c.id === d.category),
+    )
+    if (ungrouped.length)
+      groups.push({ id: -1, name: '其他', items: ungrouped })
+    return { featured, groups, matches }
+  }, [categories, dishes, alt, facet, orderCounts, q])
   const sections = groups.filter(
     (g) => g.items.length && (!cat || g.id === cat),
   )
@@ -238,6 +248,13 @@ export function DishBrowser({
   }
 
   function card(d: Dish, index: number, feature: boolean) {
+    // Reuse the strip's 480px file when the same dish appears in the list.
+    const large =
+      feature ||
+      skin === 'pop' ||
+      (picks && d.featured) ||
+      (skin === 'draft' && d === dishes[0] && d.featured)
+    const first = feature ? index === 0 : !picks && d === sections[0]?.items[0]
     const picked = selection(d.id)
     const count = orderCounts.get(d.id) || 0
     const alert = warning?.(d)
@@ -261,7 +278,11 @@ export function DishBrowser({
           onClick={() => setCurrent(d)}
         />
         <div className={feature ? 'feat-art' : 'dish-thumb'}>
-          <Art {...d} preview={feature || skin === 'pop' ? 480 : 240} />
+          <Art
+            {...d}
+            preview={large ? 480 : 240}
+            priority={first ? 'first' : 'nearby'}
+          />
           {feature && (
             <span className="plate-number">{padNumber(index + 1)}</span>
           )}

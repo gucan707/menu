@@ -98,8 +98,9 @@ class PantryTests(unittest.TestCase):
         r.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
             self.assertIsNone(archive.testzip())
-            art = Path(__file__).resolve().parents[1] / "src" / "Art.tsx"
-            self.assertEqual(archive.read("illustrations/Art.tsx"), art.read_bytes())
+            for source_name in ("Art.tsx", "DishIllustration.tsx", "Photo.tsx"):
+                art = Path(__file__).resolve().parents[1] / "src" / source_name
+                self.assertEqual(archive.read("illustrations/" + source_name), art.read_bytes())
             self.assertEqual(archive.read("pictures/" + name), raw)
             snapshot = json.loads(archive.read("menu.json"))
             self.assertNotIn("token", snapshot["meals"][0])

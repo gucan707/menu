@@ -1,0 +1,106 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GuestData } from './shared'
+
+const FALLBACK_QUOTES = [
+  '本店荣获我家客厅米其林零星推荐',
+  '欢迎光临熊猫大酒楼，本店免单，但洗碗名额有限，先到先得',
+  '本店所有菜品均采用大概、好像、差不多精准调味法',
+]
+
+function chooseQuote(data?: GuestData, previous?: string) {
+  const pool = data?.quotes?.length ? data.quotes : FALLBACK_QUOTES
+  if (pool.length === 1) return pool[0]
+  const choices = pool.filter((q) => q !== previous)
+  return choices[Math.floor(Math.random() * choices.length)] ?? pool[0]
+}
+
+function initialMenu(invite: string) {
+  const seed = document.getElementById('menu-data')
+  if (!seed?.textContent) return
+  try {
+    const data: GuestData = JSON.parse(seed.textContent)
+    if (
+      Array.isArray(data.categories) &&
+      Array.isArray(data.dishes) &&
+      Array.isArray(data.counts) &&
+      Array.isArray(data.quotes) &&
+      (invite ? data.meal?.token === invite : data.meal === null)
+    )
+      return {
+        data,
+        tag: seed.dataset.version ? 'W/"' + seed.dataset.version + '"' : '',
+      }
+  } catch {
+    // Older or incomplete HTML can still load via the live API.
+  }
+}
+
+// An invitation is a separate page load. Its validator stays in this tab only.
+export function useGuestMenu(invite: string, tab: number) {
+  const [snapshot, setSnapshot] = useState(() => initialMenu(invite))
+  const data = snapshot?.data
+  const tag = useRef(snapshot?.tag)
+  const [error, setError] = useState('')
+  const [quote, setQuote] = useState(() => chooseQuote(data))
+  const current = useRef<AbortController | null>(null)
+  const seeded = useRef(!!data)
+  const refresh = useCallback(async () => {
+    current.current?.abort()
+    const controller = new AbortController()
+    current.current = controller
+    try {
+      const response = await fetch(
+        '/api/menu?token=' + encodeURIComponent(invite),
+        {
+          headers: {
+            'X-Menu': '1',
+            ...(tag.current ? { 'If-None-Match': tag.current } : {}),
+          },
+          signal: controller.signal,
+        },
+      )
+      if (response.status !== 304) {
+        const result = await response.json()
+        if (!response.ok)
+          throw new Error(result.detail || '菜单加载失败，请稍后重试')
+        if (controller.signal.aborted) return
+        tag.current = response.headers.get('ETag') || ''
+        setSnapshot({ data: result, tag: tag.current })
+        setQuote((prev) =>
+          result.quotes?.includes(prev) ? prev : chooseQuote(result),
+        )
+      }
+      if (!controller.signal.aborted) setError('')
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setError(
+          e instanceof TypeError
+            ? '暂时无法连接菜单，请检查网络后重试。'
+            : (e as Error).message,
+        )
+    } finally {
+      if (current.current === controller) current.current = null
+    }
+  }, [invite])
+
+  useEffect(() => {
+    if (tab === 2) return
+    if (!seeded.current) void refresh()
+    seeded.current = false
+    const poll = window.setInterval(() => {
+      if (!document.hidden && !current.current) void refresh()
+    }, 30000)
+    return () => {
+      clearInterval(poll)
+      current.current?.abort()
+    }
+  }, [tab, refresh])
+
+  return {
+    data,
+    error,
+    refresh,
+    quote,
+    rollQuote: () => setQuote((prev) => chooseQuote(data, prev)),
+  }
+}

@@ -484,7 +484,7 @@ export default function Admin({ say }: { say: Message }) {
                 <div className="row" key={d.id}>
                   <button className="editline" onClick={() => setEdit(d)}>
                     <div className="mini">
-                      <Art {...d} />
+                      <Art {...d} priority="nearby" />
                     </div>
                     <div>
                       <b>{d.name}</b>

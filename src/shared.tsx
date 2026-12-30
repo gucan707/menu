@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Expand, X } from 'lucide-react'
 export type Option = {
   name: string
@@ -141,6 +141,7 @@ export function useUnsavedChanges(dirty: boolean) {
 export function Sheet({
   title,
   thumbnail,
+  fullImage,
   subtitle,
   children,
   dirty = false,
@@ -148,6 +149,7 @@ export function Sheet({
 }: {
   title: string
   thumbnail?: ReactNode
+  fullImage?: ReactNode
   subtitle?: string
   children: ReactNode
   dirty?: boolean
@@ -155,6 +157,7 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const preview = useRef<HTMLDialogElement>(null)
+  const [showFullImage, setShowFullImage] = useState(false)
   function dismiss() {
     if (!dirty || confirm('还有修改未保存，确定放弃修改吗？')) close()
   }
@@ -189,7 +192,10 @@ export function Sheet({
                 type="button"
                 aria-label={'查看' + title + '大图'}
                 aria-haspopup="dialog"
-                onClick={() => preview.current?.showModal()}
+                onClick={() => {
+                  setShowFullImage(true)
+                  preview.current?.showModal()
+                }}
               >
                 {thumbnail}
                 <Expand size={11} aria-hidden="true" />
@@ -221,7 +227,7 @@ export function Sheet({
           <button type="button" aria-label="关闭大图">
             <X size={20} />
           </button>
-          {thumbnail}
+          {showFullImage && (fullImage ?? thumbnail)}
         </dialog>
       )}
     </>

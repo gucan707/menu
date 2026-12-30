@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import pantry, quotes, storage
+from . import guest_payload, pantry, quotes, storage
 from .bundle import download_archive
 from .operations import Operations, local_control
 from .paths import ROOT
@@ -315,6 +315,10 @@ def meal_by_token(c, token):
 
 
 @app.get("/api/menu")
+def guest_menu(request: Request, token: str = ""):
+    return guest_payload.respond(browse(token), request.headers.get("if-none-match"))
+
+
 def browse(token: str = ""):
     with db() as c:
         data = menu(c)
@@ -790,10 +794,7 @@ def page(request: Request):
     html = entry.read_text(encoding="utf-8")
     try:
         data = browse(request.path_params.get("invite", ""))
-        # Even inert JSON script blocks terminate at a literal </script>.
-        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        payload = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
-        html = html.replace("</body>", f'<script type="application/json" id="menu-data">{payload}</script></body>', 1)
+        html = guest_payload.embed(html, data)
     except (HTTPException, sqlite3.Error, ValueError):
         # Let the usual API path handle expired invitations or transient failures.
         pass
