@@ -147,6 +147,10 @@
   font-size: 14px;
   letter-spacing: 0;
   line-height: 1.4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 5px;
 }
 :is([data-skin='draft'], [data-skin='pop']) .dish-row {
   border-right: none;
@@ -156,28 +160,60 @@
   display: inline-flex;
   gap: 3px;
   align-items: center;
-  vertical-align: middle;
+  justify-content: center;
   white-space: nowrap;
   font-size: 10px;
   font-weight: 550;
   line-height: 14px;
   padding: 0 4px;
-  margin-left: 4px;
   border: 1px solid var(--line);
   background: #fff;
   border-radius: 2px;
 }
-.special-mark:before {
-  content: '✦';
+.special-mark::before,
+.heat-mark::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+}
+.special-mark::before {
+  --star-size: 8px;
+}
+[data-skin='draft'] .special-mark {
+  color: #956400;
+  border-color: #e2b54f;
+  background: #fffaf0;
+}
+[data-skin='draft'] .special-mark::before {
+  color: #e6a000;
+}
+.special-mark::before,
+[data-skin='draft'] .chef .filter-launch span::before,
+[data-skin='pop'] .recommended-tab::before {
+  content: '';
+  width: var(--star-size, 10px);
+  height: var(--star-size, 10px);
+  background: currentColor;
+  clip-path: polygon(
+    50% 0,
+    66% 34%,
+    100% 50%,
+    66% 66%,
+    50% 100%,
+    34% 66%,
+    0 50%,
+    34% 34%
+  );
 }
 .heat-mark {
   border-color: #f4bbb5;
   background: #fff5f3;
   color: #ca342a;
 }
-.heat-mark:before {
-  content: '◆';
-  font-size: 8px;
+.heat-mark::before {
+  clip-path: polygon(50% 8%, 92% 50%, 50% 92%, 8% 50%);
 }
 :is([data-skin='draft'], [data-skin='pop']) .plate-count {
   border-radius: 0;
@@ -191,30 +227,30 @@
   left: auto;
   right: -5px;
 }
-:is([data-skin='draft'], [data-skin='pop'])
-  .index-rail
-  .filter-launch[data-active='true'] {
-  background: var(--ink);
-  color: white;
+.count-ticks {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
 }
-:is([data-skin='draft'], [data-skin='pop']) .basket em {
-  font: 600 14px var(--mono);
-  font-style: normal;
-}
-:is([data-skin='draft'], [data-skin='pop']) .basket b i {
-  display: block;
-  width: 42px;
+.count-ticks i {
+  width: 1.5px;
   height: 5px;
-  background: repeating-linear-gradient(90deg, #aaa 0 1px, transparent 1px 4px);
-  margin: 2px auto 0;
+  border-radius: 1px;
+  background: #dcdcdc;
+  transition:
+    background-color 0.16s,
+    height 0.16s;
+}
+.count-ticks .lit {
+  background: var(--ink);
+}
+.count-ticks .tip {
+  background: #d93b32;
 }
 @media (max-width: 345px) {
   :is([data-skin='draft'], [data-skin='pop']) .masthead {
     padding-inline: 6px;
     gap: 3px;
-  }
-  :is([data-skin='draft'], [data-skin='pop']) .masthead nav .table-tab {
-    padding-inline: 4px;
   }
 }
 
@@ -233,6 +269,14 @@
   height: calc(100dvh - var(--head) - 80px - env(safe-area-inset-bottom));
   padding-block: 8px 0;
 }
+@media (max-width: 1099px) {
+  /* Keep the ingredient filter above the basket while the meal details are visible. */
+  [data-skin='draft'] .meal-info + .restaurant.open .index-rail {
+    max-height: calc(
+      100dvh - var(--head) - 130px - env(safe-area-inset-bottom)
+    );
+  }
+}
 [data-skin='draft'] .index-rail button {
   position: relative;
   flex: none;
@@ -241,34 +285,47 @@
   color: #515151;
   border: none;
 }
-[data-skin='draft'] .index-rail [aria-pressed]:before {
+[data-skin='draft'] .index-rail [aria-pressed] {
+  --guide: linear-gradient(#14141412, #14141412);
+  background: var(--guide) 14px center / 1px 100% no-repeat;
+  padding-left: 24px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  gap: 2px;
+}
+[data-skin='draft'] .index-rail [aria-pressed]:first-child {
+  background-size: 1px 50%;
+  background-position-y: bottom;
+}
+[data-skin='draft'] .index-rail [aria-pressed]:nth-last-child(2) {
+  background-size: 1px 50%;
+  background-position-y: top;
+}
+[data-skin='draft'] .index-rail [aria-pressed='true']::before {
   content: '';
   position: absolute;
-  left: 13px;
-  width: 1px;
-  top: 0;
-  bottom: 0;
-  background: #d6d6d6;
-}
-[data-skin='draft'] .index-rail [aria-pressed]:first-child:before {
-  top: 17px;
-}
-[data-skin='draft'] .index-rail [aria-pressed]:nth-last-child(2):before {
-  bottom: calc(100% - 17px);
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 1.5px;
+  background: #d93b32;
 }
 [data-skin='draft'] .index-rail [aria-pressed]:after {
   content: '';
+  box-sizing: border-box;
   position: absolute;
-  left: 10px;
-  top: 14px;
-  transform: rotate(45deg);
-  width: 7px;
-  height: 7px;
+  left: 14.5px;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(45deg);
+  width: 5px;
+  height: 5px;
   background: white;
-  border: 1px solid #888;
+  border: 1px solid #999;
 }
 [data-skin='draft'] .index-rail [aria-pressed='true'] {
-  box-shadow: inset 2px 0 #e23f2c;
+  box-shadow: none;
+  background-color: white;
   color: var(--ink);
 }
 [data-skin='draft'] .index-rail [aria-pressed='true']:after {
@@ -278,15 +335,44 @@
 [data-skin='draft'] .index-rail .filter-launch {
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--paper);
   margin-top: auto;
-  flex-direction: row;
+  padding: 8px 6px 6px;
+  min-height: 45px;
+  border-top: 1px solid var(--line);
+}
+[data-skin='draft'] .filter-launch span {
+  position: relative;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 0;
-  min-height: 40px;
-  border-top: 1px solid var(--line);
+  gap: 3px;
+  width: 100%;
+  height: 30px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+[data-skin='draft'] .filter-launch[data-active='true'] span {
+  color: white;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+[data-skin='draft'] .filter-launch[data-active='true'] span::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d93b32;
+  box-shadow: 0 0 0 1px white;
 }
 [data-skin='draft'] .menu-column,
 [data-skin='draft'] body:has(.admin) {
@@ -319,10 +405,7 @@
   background: transparent;
 }
 [data-skin='draft'] .dish-row .dish-thumb {
-  width: clamp(74px, 22vw, 102px);
-  height: auto;
-  min-height: 70px;
-  max-height: 90px;
+  width: clamp(74px, 22vw, 94px);
 }
 [data-skin='draft'] .dish-thumb:before,
 [data-skin='draft'] .dish-thumb:after {
@@ -351,26 +434,105 @@
 }
 [data-skin='draft'] .basket {
   background: white;
-  min-height: 50px;
-  border: 1px solid #ddd;
-  padding: 5px 6px 5px 16px;
-  box-shadow: 0 4px 18px #0001;
-  border-radius: 30px;
   color: var(--ink);
 }
-[data-skin='draft'] .dock .basket b,
-[data-skin='pop'] .dock .basket b {
+:is([data-skin='draft'], [data-skin='pop']) .dock .basket b {
   color: var(--ink);
   font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  letter-spacing: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+[data-skin='draft'] .basket em {
+  font: 700 13px/1 var(--mono);
+}
+[data-skin='draft'] .count-ticks {
+  height: 11px;
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+}
+[data-skin='draft'] .count-ticks :is(:first-child, :nth-child(4), :last-child) {
+  height: 9px;
 }
 [data-skin='draft'] .checkout-btn,
 [data-skin='pop'] .checkout-btn {
   background: var(--ink);
   color: white;
-  min-height: 37px;
-  border-radius: 20px;
+  min-height: 38px;
+  border-radius: 24px;
   font-size: 13px;
   border: 0;
+  gap: 5px;
+  letter-spacing: 0.01em;
+}
+.review-target {
+  display: none;
+}
+@media (max-width: 1099px) {
+  [data-skin='draft'] .restaurant:not(.chef) .dock {
+    bottom: 0;
+    width: 100%;
+    padding: 18px 12px max(12px, env(safe-area-inset-bottom));
+    background: linear-gradient(to top, #fffffffa 54%, transparent);
+    pointer-events: none;
+  }
+  [data-skin='draft'] .restaurant:not(.chef) .basket {
+    max-width: 540px;
+    margin: auto;
+    display: flex;
+    background: none;
+    min-height: 40px;
+    padding: 0;
+  }
+  [data-skin='draft'] .dock .undo,
+  [data-skin='draft'] .basket b,
+  [data-skin='draft'] .checkout-btn {
+    pointer-events: auto;
+  }
+  [data-skin='draft'] .restaurant:not(.chef) .basket b {
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 24px;
+    border: 1px solid #d4d4d4;
+    background: white;
+    box-shadow: 0 4px 16px #0000000f;
+  }
+  [data-skin='draft'] .restaurant:not(.chef) .checkout-btn {
+    min-height: 40px;
+    padding: 0 15px 0 8px;
+    font-size: 12.5px;
+    box-shadow: 0 4px 16px #00000024;
+  }
+  .review-target {
+    display: block;
+    width: 24px;
+    height: 24px;
+    border: 1px solid #ffffff73;
+    border-radius: 50%;
+    padding: 4px;
+    margin-right: 2px;
+  }
+  [data-skin='draft'] .chef .basket {
+    min-height: 50px;
+    border: 1px solid #ddd;
+    padding: 5px 6px 5px 16px;
+    box-shadow: 0 4px 18px #0001;
+    border-radius: 30px;
+  }
+}
+@media (min-width: 1100px) {
+  [data-skin='draft'] .dock .basket {
+    border-top: 1px solid var(--line);
+    padding: 10px 14px;
+    gap: 4px;
+  }
+  [data-skin='draft'] .dock .checkout-btn {
+    border-radius: 2px;
+    padding-inline: 12px;
+  }
 }
 @media (max-width: 354px) {
   [data-skin='draft'] .dish-row {
@@ -383,6 +545,7 @@
 }
 
 /* Pop geometry */
+[data-skin="pop"] .category-track { display: contents; }
 [data-skin='pop'] {
   --accent: #df371e;
   --blue: #2854ea;

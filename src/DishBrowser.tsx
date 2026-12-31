@@ -1,5 +1,19 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Search, Star, X } from 'lucide-react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Star,
+  X,
+} from 'lucide-react'
 import { Art } from './Art'
 import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
 import { useSkin } from './Skin'
@@ -55,6 +69,7 @@ function spicy(d: Dish) {
   return d.options.some((o) => o.name.includes('辣'))
 }
 function FilterPanel({
+  quickSearch,
   hasOrders,
   dishes,
   search,
@@ -62,6 +77,7 @@ function FilterPanel({
   apply,
   close,
 }: {
+  quickSearch: boolean
   hasOrders: boolean
   dishes: Dish[]
   search: string
@@ -71,6 +87,10 @@ function FilterPanel({
 }) {
   const [q, setQ] = useState(search)
   const [active, setActive] = useState(facet)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (quickSearch) input.current?.focus()
+  }, [quickSearch])
   const foods = new Map<string, number>()
   for (const d of dishes)
     for (const i of d.ingredients)
@@ -89,7 +109,7 @@ function FilterPanel({
     </button>
   )
   return (
-    <Sheet title="筛菜" close={close}>
+    <Sheet title={quickSearch ? '搜索菜品' : '筛菜'} close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -98,6 +118,7 @@ function FilterPanel({
       >
         <div className="body facets">
           <input
+            ref={input}
             type="search"
             aria-label="搜菜名或食材"
             placeholder="搜菜名或食材"
@@ -152,6 +173,155 @@ export function useDishFilters() {
   )
 }
 
+// Scroll tracking lives in the index so scrolling doesn't re-render the cards.
+function CategoryLinks({
+  groups,
+  catalog,
+  cat,
+  choose,
+}: {
+  groups: { id: number; name: string; items: Dish[] }[]
+  catalog: RefObject<HTMLElement | null>
+  cat: number
+  choose: (id: number) => void
+}) {
+  const skin = useSkin()
+  const grid = skin === 'pop'
+  const [visible, setVisible] = useState(0)
+  const target = useRef<number | null>(null)
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0)
+  const active = grid ? cat : visible
+
+  useEffect(() => {
+    const root = catalog.current
+    if (grid || !root) return
+    const sections = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-category]'),
+    )
+    const nav = root.querySelector<HTMLElement>('.index-rail')!
+    target.current = null
+    function sync() {
+      const top = parseFloat(getComputedStyle(nav).top) + 1
+      const atEnd =
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 1
+      let id = 0
+      if (window.scrollY > 0) {
+        for (const section of sections) {
+          const y = section.getBoundingClientRect().top
+          if (y > top && !atEnd) break
+          id = Number(section.dataset.category)
+          // Several short sections may share the same maximum scroll position.
+          if (atEnd && id === target.current && y >= top - 2) break
+        }
+      }
+      setVisible(id)
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(root)
+    observer.observe(nav)
+    window.addEventListener('scroll', sync, { passive: true })
+    window.addEventListener('resize', sync)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('scroll', sync)
+      window.removeEventListener('resize', sync)
+    }
+  }, [catalog, groups, skin, grid])
+
+  useEffect(() => {
+    const nav = catalog.current?.querySelector<HTMLElement>('.index-rail')
+    const current = nav?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!nav || !current) return
+    if (grid) {
+      const track = current.parentElement!
+      if (track.scrollWidth > track.clientWidth)
+        track.scrollLeft =
+          current.offsetLeft - (track.clientWidth - current.offsetWidth) / 2
+      return
+    }
+    const filter = nav.querySelector<HTMLElement>('.filter-launch')
+    const bottom =
+      current.offsetTop + current.offsetHeight + (filter?.offsetHeight ?? 0)
+    if (current.offsetTop < nav.scrollTop) nav.scrollTop = current.offsetTop
+    else if (bottom > nav.scrollTop + nav.clientHeight)
+      nav.scrollTop = bottom - nav.clientHeight
+  }, [catalog, active, skin, grid])
+
+  function jump(id: number) {
+    if (grid) return choose(id)
+    if (!id) {
+      target.current = null
+      setVisible(0)
+      return choose(0)
+    }
+    const section = catalog.current?.querySelector<HTMLElement>(
+      `[data-category="${id}"]`,
+    )
+    if (!section) return
+    // Let the index follow the scroll. Only force the highlight when several
+    // links lead to the same position and the browser won't fire a scroll event.
+    const destination =
+      section.getBoundingClientRect().top -
+      parseFloat(getComputedStyle(section).scrollMarginTop)
+    const remaining =
+      document.documentElement.scrollHeight -
+      window.innerHeight -
+      window.scrollY
+    target.current = destination >= remaining - 1 ? id : null
+    if (target.current && remaining <= 1) setVisible(id)
+    section.scrollIntoView({
+      block: 'start',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+    })
+  }
+
+  function link(
+    c: { id: number; name: string },
+    index: number,
+    count?: number,
+  ) {
+    return (
+      <button
+        type="button"
+        key={c.id}
+        aria-pressed={c.id === active}
+        disabled={!grid && index > 0 && !count}
+        onClick={() => jump(c.id)}
+      >
+        {skin === 'classic' && <span>{padNumber(index)}</span>}
+        {c.name}
+        {count !== undefined && (skin === 'draft' || (grid && !index)) && (
+          <span>{padNumber(count)}</span>
+        )}
+      </button>
+    )
+  }
+  const all = link(
+    { id: 0, name: skin === 'classic' ? '全部菜品' : '全部' },
+    0,
+    total,
+  )
+  const categories = groups.map((group, i) =>
+    link(group, i + 1, group.items.length),
+  )
+  if (!grid)
+    return (
+      <>
+        {all}
+        {categories}
+      </>
+    )
+  return (
+    <div className="category-track">
+      {all}
+      {categories}
+    </div>
+  )
+}
+
 export function DishBrowser({
   categories,
   dishes,
@@ -186,7 +356,7 @@ export function DishBrowser({
     () => new Map(counts.map((item) => [item.id, item.count])),
     [counts],
   )
-  const { featured, groups, matches } = useMemo(() => {
+  const { featured, groups } = useMemo(() => {
     const featured = dishes.filter((d) => d.featured)
     const matches = dishes.filter((d) => {
       if (alt) {
@@ -216,13 +386,15 @@ export function DishBrowser({
     )
     if (ungrouped.length)
       groups.push({ id: -1, name: '其他', items: ungrouped })
-    return { featured, groups, matches }
+    return { featured, groups }
   }, [categories, dishes, alt, facet, orderCounts, q])
   const sections = groups.filter(
-    (g) => g.items.length && (!cat || g.id === cat),
+    (g) => g.items.length && (skin !== 'pop' || !cat || g.id === cat),
   )
-  const picks = !alt && !chef && !q && !cat && featured.length > 0
-  const activeFilter = alt && (facet.kind !== 'all' || (skin === 'pop' && q))
+  const picks = !alt && !chef && !q && featured.length > 0
+  const quickSearch = skin === 'draft' && !chef
+  const searchInPanel = quickSearch || skin === 'pop'
+  const activeFilter = alt && (facet.kind !== 'all' || (searchInPanel && q))
 
   function choose(id: number) {
     setCat(id)
@@ -260,7 +432,10 @@ export function DishBrowser({
     const alert = warning?.(d)
     const sub = ingredients(d)
     const selectedFlavor = !chef && picked
-    const detail = selectedFlavor || description?.(d) || d.intro
+    const grid = skin === 'pop' && !chef
+    const detail = grid
+      ? d.intro
+      : selectedFlavor || description?.(d) || d.intro
     const tag = d.featured
       ? '主厨精选'
       : d.options.some((o) => o.name.includes('辣'))
@@ -297,7 +472,7 @@ export function DishBrowser({
         </div>
         <div className="dish-body">
           <h3>
-            {d.name}
+            <span>{d.name}</span>
             {skin === 'draft' && d.featured && (
               <span className="special-mark">招牌</span>
             )}
@@ -305,10 +480,12 @@ export function DishBrowser({
           </h3>
           {alert && <div className="taste-warning">{alert}</div>}
           {(!alt || chef) && sub && <div className="dish-meta">{sub}</div>}
-          {!feature && detail && (skin !== 'pop' || chef) && (
+          {!feature && detail && (
             <p
               className={
-                selectedFlavor ? 'dish-desc selected-flavor' : 'dish-desc'
+                selectedFlavor && !grid
+                  ? 'dish-desc selected-flavor'
+                  : 'dish-desc'
               }
             >
               {detail}
@@ -338,6 +515,7 @@ export function DishBrowser({
     <>
       {filterOpen && (
         <FilterPanel
+          quickSearch={quickSearch}
           hasOrders={orderCounts.size > 0}
           dishes={dishes}
           search={search}
@@ -352,7 +530,7 @@ export function DishBrowser({
           }}
         />
       )}
-      {skin !== 'pop' && (chef || searching || search) && (
+      {!searchInPanel && (chef || searching || search) && (
         <div className="catalog-search">
           <Search size={16} />
           <input
@@ -440,32 +618,40 @@ export function DishBrowser({
       )}
       <section ref={catalog} className="catalog" aria-label="菜品目录">
         <nav className="index-rail" aria-label="菜品分类">
-          {[{ id: 0, name: '全部菜品' }, ...groups].map((c, i) => (
-            <button
-              type="button"
-              key={c.id}
-              aria-pressed={c.id === cat}
-              onClick={() => choose(c.id)}
-            >
-              {!alt && <span>{padNumber(i)}</span>}
-              {alt && !i ? '全部' : c.name}
-              {alt && (skin === 'draft' || !i) && (
-                <span>
-                  {padNumber(i ? groups[i - 1].items.length : matches.length)}
-                </span>
-              )}
-            </button>
-          ))}
+          <CategoryLinks
+            catalog={catalog}
+            groups={groups}
+            cat={cat}
+            choose={choose}
+          />
           {alt && (
             <button
               className="filter-launch"
-              aria-label="筛菜"
+              aria-label={quickSearch ? '搜索菜品' : '筛菜'}
               aria-haspopup="dialog"
               data-active={!!activeFilter}
               onClick={() => setFilterOpen(true)}
             >
-              <Search size={13} />
-              {skin === 'draft' ? '食材' : '筛菜'}
+              {skin === 'draft' ? (
+                <span>
+                  {quickSearch ? (
+                    <>
+                      <Search size={13} />
+                      搜索
+                    </>
+                  ) : (
+                    '食材'
+                  )}
+                </span>
+              ) : (
+                <>
+                  <Search size={14} />
+                  筛菜
+                  {activeFilter && (
+                    <span>{Number(facet.kind !== 'all') + Number(!!q)}</span>
+                  )}
+                </>
+              )}
             </button>
           )}
         </nav>
@@ -480,7 +666,7 @@ export function DishBrowser({
               }}
             >
               {[
-                skin === 'pop' && q,
+                searchInPanel && q,
                 facet.name ||
                   {
                     special: '招牌菜',
@@ -496,7 +682,7 @@ export function DishBrowser({
             </button>
           )}
           {sections.map((group) => (
-            <section key={group.id}>
+            <section key={group.id} data-category={group.id}>
               <div className="cat-divider">
                 {skin === 'draft' && (
                   <span>{padNumber(groups.indexOf(group) + 1)}</span>

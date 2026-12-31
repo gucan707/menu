@@ -178,6 +178,36 @@ function KitchenLink() {
   )
 }
 
+function SelectionCount({
+  count,
+  skin,
+}: {
+  count: number
+  skin: ReturnType<typeof useSkin>
+}) {
+  if (skin === 'classic') return <>已选 {count} 道菜</>
+  const step = skin === 'draft' ? 1 : 2
+  const ticks = skin === 'draft' ? 8 : 14
+  const filled = Math.min(ticks, count * step)
+  return (
+    <>
+      <span>
+        已选 <em>{String(count).padStart(2, '0')}</em> 道
+      </span>
+      <span className="count-ticks" aria-hidden="true">
+        {Array.from({ length: ticks }, (_, i) => (
+          <i
+            key={i}
+            className={
+              i >= filled ? undefined : i >= filled - step ? 'tip' : 'lit'
+            }
+          />
+        ))}
+      </span>
+    </>
+  )
+}
+
 function Menu({ say }: { say: Message }) {
   const [tab, setTab] = useState(0)
   const { data, error, refresh, refreshing, quote, rollQuote } = useGuestMenu(
@@ -374,7 +404,7 @@ function Menu({ say }: { say: Message }) {
                 <BookOpen size={17} />
               </button>
             ) : (
-              skin !== 'pop' && (
+              skin === 'classic' && (
                 <button
                   aria-label="搜索菜品"
                   aria-expanded={filters.searching}
@@ -577,18 +607,29 @@ function Menu({ say }: { say: Message }) {
               ))}
             </div>
             <button className="basket" onClick={() => setCheckout(true)}>
-              <b key={cart.length} aria-live="polite">
-                {skin !== 'classic' ? (
-                  <>
-                    已选 <em>{String(cart.length).padStart(2, '0')}</em> 道
-                    <i aria-hidden="true" />
-                  </>
-                ) : (
-                  `已选 ${cart.length} 道菜`
-                )}
+              <b aria-live="polite">
+                <SelectionCount count={cart.length} skin={skin} />
               </b>
               <span className="spacer" />
               <span className="checkout-btn">
+                {skin === 'draft' && (
+                  <svg
+                    className="review-target"
+                    viewBox="0 0 18 18"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="9"
+                      cy="9"
+                      r="5.2"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.15"
+                    />
+                    <path d="M9 2v14M2 9h14" stroke="currentColor" />
+                    <circle cx="9" cy="9" r="1.7" fill="#d93b32" />
+                  </svg>
+                )}
                 {skin === 'draft'
                   ? '核对菜单'
                   : skin === 'pop'
