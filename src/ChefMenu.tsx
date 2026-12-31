@@ -1,5 +1,5 @@
 import { Progress } from './Feedback'
-import { SkinPicker } from './Skin'
+import { ThemeAvatar } from './Skin'
 import { useState, useEffect } from 'react'
 import {
   ArrowLeft,
@@ -12,7 +12,7 @@ import {
   Split,
   TriangleAlert,
 } from 'lucide-react'
-import { Panda, Art } from './Art'
+import { Art } from './Art'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
   OrderView,
@@ -554,12 +554,9 @@ export function ChefMenu({
       <header className="top guest-top">
         <div className="wrap line">
           <div className="brand">
-            <span className="panda-frame">
-              <Panda />
-            </span>
+            <ThemeAvatar />
             大厨加菜
           </div>
-          <SkinPicker />
           <button className="manage-link" onClick={exit}>
             <ArrowLeft size={16} />
             回厨房

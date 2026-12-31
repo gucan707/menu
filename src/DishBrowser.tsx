@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Search, Star, X } from 'lucide-react'
 import { Art } from './Art'
 import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
 import { useSkin } from './Skin'
@@ -390,10 +390,10 @@ export function DishBrowser({
       {picks && (
         <section className="featured-block" aria-label="主厨精选">
           <div className="selection-head">
-            <div>
-              <div className="eyebrow">CHEF'S SELECTION</div>
-              <h2>主厨精选</h2>
-            </div>
+            <h2>
+              主厨精选
+              <Star size="0.9em" fill="currentColor" aria-hidden="true" />
+            </h2>
             <div className="selection-counter">
               <span>
                 {padNumber(Math.min(slide + 1, featured.length))} —{' '}

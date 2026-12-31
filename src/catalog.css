@@ -24,8 +24,12 @@
   gap: 10px;
 }
 .masthead {
-  height: 52px;
+  height: 48px;
   padding-inline: 16px 8px;
+  gap: 6px;
+}
+.masthead nav {
+  margin-left: auto;
 }
 .wordmark {
   letter-spacing: 0.095em;
@@ -51,13 +55,42 @@
   white-space: nowrap;
   gap: 5px;
 }
-.masthead nav [aria-pressed='true'],
+.masthead nav button {
+  position: relative;
+}
+.masthead nav [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  width: 16px;
+  height: 2px;
+  background: currentColor;
+}
+.table-tab span {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 2px);
+  display: grid;
+  place-items: center;
+  min-width: 14px;
+  height: 14px;
+  padding-inline: 3px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: white;
+  box-shadow: 0 0 0 1px white;
+  font: 600 9px/1 var(--mono);
+}
 .menu-info button {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.masthead nav a span {
+.masthead nav a span:not(.waiting) {
   display: none;
+}
+.masthead nav a .waiting {
+  width: 18px;
+  font-size: 15px;
 }
 .masthead nav svg {
   stroke-width: 1.6;
@@ -67,30 +100,28 @@
   line-height: 1.55;
   color: var(--muted);
   padding: 0 16px;
-  min-height: 37px;
   background: var(--paper);
-  border-top: 1px solid var(--line);
 }
 .menu-info > span {
-  padding-block: 7px;
+  padding-block: 5px;
   overflow-wrap: anywhere;
 }
-.menu-info button {
-  font-size: 11px;
-  height: 36px;
+.menu-quote {
+  border-top: 1px solid var(--line);
+}
+.menu-quote button {
+  font-size: inherit;
+  min-height: 32px;
   flex: none;
   font-weight: 500;
   color: var(--ink);
 }
-.menu-info + .menu-quote {
-  background: var(--card);
+.meal-info {
+  justify-content: flex-start;
+  gap: 7px;
   min-height: 32px;
-}
-.menu-info + .menu-quote > span {
-  padding-block: 5px;
-}
-.menu-info + .menu-quote button {
-  height: 32px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
 }
 .live-dot {
   width: 6px;
@@ -105,7 +136,7 @@
   background: var(--muted);
 }
 .restaurant {
-  --head: 90px;
+  --head: 82px;
   padding-bottom: calc(88px + env(safe-area-inset-bottom));
 }
 .restaurant.chef {
@@ -164,11 +195,9 @@
   border-bottom: 1px solid var(--line);
 }
 .selection-head {
-  align-items: flex-end;
   padding-inline: 16px;
   margin-bottom: 14px;
 }
-.eyebrow,
 .selection-counter,
 .cat-divider span,
 .index-rail span,
@@ -177,19 +206,20 @@
   letter-spacing: 0.11em;
   color: var(--muted);
 }
-.eyebrow {
-  letter-spacing: 0.14em;
-  margin-bottom: 3px;
-}
 .selection-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 15px;
   letter-spacing: 0.11em;
   font-weight: 550;
   line-height: 1.5;
 }
+.selection-head h2 svg {
+  color: #f0ac00;
+}
 .selection-counter {
   font-size: 11px;
-  margin-bottom: 2px;
 }
 .rail-controls {
   display: none;
@@ -432,6 +462,12 @@
   background: white;
   min-height: 100%;
 }
+.menu-column > section {
+  scroll-margin-top: var(--head);
+}
+.index-rail button:focus-visible {
+  outline-offset: -2px;
+}
 .cat-divider {
   padding: 0 16px;
   min-height: 43px;
@@ -459,11 +495,12 @@
 .dish-row .dish-thumb {
   position: relative;
   overflow: visible;
+  align-self: center;
   height: auto;
-  min-height: 92px;
+  aspect-ratio: 1;
 }
-.chef .dish-row .dish-thumb {
-  max-height: 120px;
+[data-skin='classic'] .guest .dish-row .dish-thumb {
+  align-self: flex-start;
 }
 .photo img[data-src]:not([src]) {
   visibility: hidden;
@@ -514,6 +551,8 @@
   font-weight: 500;
 }
 .checkout-btn {
+  white-space: nowrap;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -737,10 +776,6 @@
     letter-spacing: 0.06em;
     gap: 4px;
   }
-  .wordmark .panda-frame {
-    width: 28px;
-    height: 28px;
-  }
   .masthead {
     padding-inline: 12px 4px;
   }
@@ -779,7 +814,7 @@
   .masthead nav :is(button, a) {
     font-size: 13px;
   }
-  .masthead nav a span {
+  .masthead nav a span:not(.waiting) {
     display: inline;
   }
   .wordmark {

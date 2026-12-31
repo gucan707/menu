@@ -1,5 +1,5 @@
 import { PageStatus, Progress } from './Feedback'
-import { SkinPicker } from './Skin'
+import { ThemeAvatar } from './Skin'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -173,13 +173,10 @@ export default function Admin({ say }: { say: Message }) {
   const title = () => (
     <header className="top">
       <div className="wrap line">
-        <a href="/" className="brand">
-          <span className="panda-frame">
-            <Panda />
-          </span>
-          熊猫大酒楼 · 厨房
-        </a>
-        <SkinPicker />
+        <div className="brand">
+          <ThemeAvatar />
+          <a href="/">熊猫大酒楼 · 厨房</a>
+        </div>
         <a className="manage-link" href="/">
           <ArrowLeft size={16} />
           回菜单

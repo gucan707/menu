@@ -5,14 +5,12 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
-import { Check, Palette } from 'lucide-react'
-import { Sheet } from './shared'
+import { Panda } from './Art'
 
 const skins = [
-  ['classic', '极简原版', '黑白细线 · 精选横栏'],
-  ['draft', '轻细左轴', '菱形分类 · 方格清单'],
-  ['pop', '底部中控', '双列大图 · 彩色点阵'],
+  ['classic', '极简原版'],
+  ['draft', '轻细左轴'],
+  ['pop', '底部中控'],
 ] as const
 type Skin = (typeof skins)[number][0]
 const kitchen = location.pathname === '/admin'
@@ -64,59 +62,87 @@ export function SkinProvider({
   )
 }
 
-export function SkinPicker() {
-  const [open, setOpen] = useState(false)
+export function ThemeAvatar() {
   const { skin, choose } = useContext(Context)
+  const index = skins.findIndex(([id]) => id === skin)
+  const [next, label] = skins[(index + 1) % skins.length]
+  const title = '切换主题至' + label
   return (
-    <>
-      <button
-        type="button"
-        className="skin-trigger"
-        aria-label="切换皮肤"
-        title="切换皮肤"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        <Palette size={17} />
-      </button>
-      {open &&
-        createPortal(
-          <Sheet title="切换皮肤" close={() => setOpen(false)}>
-            <div className="body skin-list">
-              {skins.map(([id, title, desc]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={skin === id}
-                  onClick={() => {
-                    choose(id)
-                    setOpen(false)
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={'skin-sample sample-' + id}
-                  >
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  <span>
-                    {title}
-                    <small>{desc}</small>
-                  </span>
-                  {skin === id && <Check size={16} />}
-                </button>
-              ))}
-              <p>
-                仅保存在这个浏览器，{kitchen ? '厨房' : '菜单'}和
-                {kitchen ? '菜单' : '厨房'}可分别设置。
-              </p>
-            </div>
-          </Sheet>,
-          document.body,
-        )}
-    </>
+    <button
+      type="button"
+      className="theme-avatar"
+      aria-label={title}
+      title={title}
+      onClick={() => choose(next)}
+    >
+      {skin === 'draft' ? (
+        <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+          <circle
+            cx="18"
+            cy="18"
+            r="15.8"
+            fill="none"
+            stroke="#C8C8C8"
+            strokeWidth="0.9"
+            strokeDasharray="18 3.5 5 3.5"
+          />
+          <line
+            x1="18"
+            y1="0.8"
+            x2="18"
+            y2="3.4"
+            stroke="#8A8A8A"
+            strokeWidth="1"
+          />
+          <line
+            x1="18"
+            y1="32.6"
+            x2="18"
+            y2="35.2"
+            stroke="#8A8A8A"
+            strokeWidth="1"
+          />
+          <line
+            x1="0.8"
+            y1="18"
+            x2="3.4"
+            y2="18"
+            stroke="#8A8A8A"
+            strokeWidth="1"
+          />
+          <polygon points="34.8,18 31.8,16.5 31.8,19.5" fill="#D93B32" />
+          <circle cx="11.5" cy="10.8" r="2.8" fill="#141414" />
+          <circle cx="24.5" cy="10.8" r="2.8" fill="#141414" />
+          <circle
+            cx="18"
+            cy="19"
+            r="9.4"
+            fill="#FFFFFF"
+            stroke="#141414"
+            strokeWidth="1.25"
+          />
+          <rect
+            x="18.3"
+            y="16.5"
+            width="1.8"
+            height="3.8"
+            rx="0.9"
+            fill="#141414"
+          />
+          <rect
+            x="21.9"
+            y="16.5"
+            width="1.8"
+            height="3.8"
+            rx="0.9"
+            fill="#141414"
+          />
+        </svg>
+      ) : (
+        <span className="panda-frame">
+          <Panda />
+        </span>
+      )}
+    </button>
   )
 }
