@@ -1,3 +1,4 @@
+import { PageStatus, Progress } from './Feedback'
 import { SkinPicker } from './Skin'
 import { useEffect, useState } from 'react'
 import {
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react'
 import {
   api,
+  ApiError,
   copy,
   when,
   partySize,
@@ -35,7 +37,7 @@ import { Categories } from './DishBrowser'
 import { mealInfo } from './mealPreferences'
 import { ChefMenu, choices, FinalDishes, MealNotes } from './ChefMenu'
 
-type Action = (url: string, data?: unknown, del?: boolean) => Promise<void>
+type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 const sections = ['饭局', '菜品', '分类', '采购', '食材', '语录', '更多']
 
 export default function Admin({ say }: { say: Message }) {
@@ -48,7 +50,9 @@ export default function Admin({ say }: { say: Message }) {
     [active, select] = useState(0)
   const [pass, setPass] = useState(''),
     [error, fail] = useState(''),
-    [busy, setBusy] = useState(false)
+    [pending, setPending] = useState('')
+  const busy = !!pending
+  const [stale, setStale] = useState(false)
   const [edit, setEdit] = useState<Dish>(),
     [party, setParty] = useState<Meal>()
   const [category, setCat] = useState({ id: 0, name: '' }),
@@ -59,16 +63,24 @@ export default function Admin({ say }: { say: Message }) {
     for (const dish of d.dishes)
       dish.ingredients = dish.ingredients.map(inSmallUnits)
     for (const item of d.ingredients) item.unit = smallUnit(item.unit)
+    setStale(false)
     setDash(d)
     if (d.meals.length) select((id) => id || d.meals[0].id)
     return d
   }
+  // Only show the password form after an explicit signed-out response.
   async function init() {
+    fail('')
+    setSession(undefined)
     try {
       const s = await api<{ admin: boolean; demo: boolean }>('session')
+      if (typeof s.admin !== 'boolean')
+        throw Error('无法确认登录状态，请重试。')
       setSession(s)
       if (s.admin) await get()
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401)
+        setSession((s) => s && { ...s, admin: false })
       fail((e as Error).message)
     }
   }
@@ -76,13 +88,31 @@ export default function Admin({ say }: { say: Message }) {
     init()
   }, [])
   async function login() {
+    if (busy || !session) return
+    setPending('login')
     fail('')
     try {
       await api('login', { password: pass })
       setPass('')
-      await init()
+      setSession({ ...session, admin: true })
+      await get()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setSession(session)
+      fail((e as Error).message)
+    } finally {
+      setPending('')
+    }
+  }
+  async function logout() {
+    if (busy) return
+    setPending('logout')
+    fail('')
+    try {
+      await api('admin/logout', {})
+      location.reload()
     } catch (e) {
       fail((e as Error).message)
+      setPending('')
     }
   }
   const m = dash?.meals.find((m) => m.id === active) || dash?.meals[0]
@@ -94,9 +124,17 @@ export default function Admin({ say }: { say: Message }) {
       setPlan(false)
     }
   }
+  // A failed re-read must not invite a second submission of a saved change.
+  async function reloadAfterSave() {
+    try {
+      await get()
+    } catch {
+      setStale(true)
+    }
+  }
   const act: Action = async (url, data, del) => {
-    if (busy) return
-    setBusy(true)
+    if (busy) return false
+    setPending((del ? 'delete:' : '') + url)
     fail('')
     try {
       const result = await api<{ id?: number }>(
@@ -104,7 +142,7 @@ export default function Admin({ say }: { say: Message }) {
         data,
         del ? 'DELETE' : 'POST',
       )
-      await get()
+      await reloadAfterSave()
       if (url.startsWith('meals/') && result.id) select(result.id)
       if (url.startsWith('categories/')) setCat({ id: 0, name: '' })
       if (url.startsWith('plan/')) {
@@ -123,10 +161,13 @@ export default function Admin({ say }: { say: Message }) {
               ? '已更新采购清单'
               : '保存成功',
         )
+      return true
     } catch (e) {
       fail((e as Error).message)
+      if (!edit && !party && !plan && !manageDish) say((e as Error).message)
+      return false
     } finally {
-      setBusy(false)
+      setPending('')
     }
   }
   const title = () => (
@@ -146,7 +187,18 @@ export default function Admin({ say }: { say: Message }) {
       </div>
     </header>
   )
-  if (!session?.admin || !dash)
+  if (!session || (session.admin && !dash))
+    return (
+      <>
+        {title()}
+        <PageStatus
+          label={session ? '正在加载厨房数据' : '正在检查登录状态'}
+          error={error}
+          retry={init}
+        />
+      </>
+    )
+  if (!session.admin || !dash)
     return (
       <>
         {title()}
@@ -170,6 +222,7 @@ export default function Admin({ say }: { say: Message }) {
                 <input
                   type="password"
                   autoComplete="current-password"
+                  disabled={busy}
                   required
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
@@ -177,8 +230,8 @@ export default function Admin({ say }: { say: Message }) {
               </label>
             )}
             <p role="alert">{error}</p>
-            <button className="primary wide" disabled={!session}>
-              进入厨房
+            <button className="primary wide" disabled={busy}>
+              {busy ? <Progress>正在登录</Progress> : '进入厨房'}
             </button>
           </form>
         </main>
@@ -194,19 +247,24 @@ export default function Admin({ say }: { say: Message }) {
   const categoryCounts = new Map([[0, dash.dishes.length]])
   for (const d of dash.dishes)
     categoryCounts.set(d.category, (categoryCounts.get(d.category) || 0) + 1)
-  async function openChef() {
-    if (busy || !m) return
-    setBusy(true)
+  async function refresh(openChef = false) {
+    if (busy) return false
+    setPending(openChef ? 'chef' : 'refresh')
     fail('')
     try {
       await get()
-      select(m.id)
-      say('')
-      setPlan(true)
+      if (openChef && m) {
+        select(m.id)
+        say('')
+        setPlan(true)
+      } else if (!plan) say('已刷新')
+      return true
     } catch (e) {
       fail((e as Error).message)
+      if (!plan) say((e as Error).message)
+      return false
     } finally {
-      setBusy(false)
+      setPending('')
     }
   }
   if (plan && m)
@@ -219,16 +277,8 @@ export default function Admin({ say }: { say: Message }) {
         save={act}
         error={error}
         busy={busy}
-        reload={async () => {
-          fail('')
-          try {
-            await get()
-            return true
-          } catch (e) {
-            fail((e as Error).message)
-            return false
-          }
-        }}
+        refreshing={pending === 'refresh'}
+        reload={() => refresh()}
       />
     )
   const requests = m ? choices(m) : []
@@ -237,10 +287,19 @@ export default function Admin({ say }: { say: Message }) {
     <>
       {title()}
       <main className="wrap admin">
+        {stale && (
+          <div className="sync-warning" role="alert">
+            修改已保存，列表未刷新。
+            <button disabled={busy} className="link" onClick={() => refresh()}>
+              {pending === 'refresh' ? <Progress>刷新中</Progress> : '重新加载'}
+            </button>
+          </div>
+        )}
         <nav className="kitchen-nav" aria-label="厨房导航">
           {[0, 1, 3, 4, 6].map((i) => (
             <button
               key={i}
+              disabled={busy}
               aria-pressed={
                 tab === i || (tab === 2 && i === 1) || (tab === 5 && i === 6)
               }
@@ -255,10 +314,18 @@ export default function Admin({ say }: { say: Message }) {
         </nav>
         {(tab === 1 || tab === 2) && (
           <div className="subtabs">
-            <button aria-pressed={tab === 1} onClick={() => setTab(1)}>
+            <button
+              disabled={busy}
+              aria-pressed={tab === 1}
+              onClick={() => setTab(1)}
+            >
               菜品列表
             </button>
-            <button aria-pressed={tab === 2} onClick={() => setTab(2)}>
+            <button
+              disabled={busy}
+              aria-pressed={tab === 2}
+              onClick={() => setTab(2)}
+            >
               分类管理
             </button>
           </div>
@@ -271,15 +338,15 @@ export default function Admin({ say }: { say: Message }) {
             </button>
             <div className="tools">
               <ExportButton />
-              <button
-                className="link"
-                onClick={async () => {
-                  await api('admin/logout', {})
-                  location.reload()
-                }}
-              >
-                <LogOut />
-                退出
+              <button className="link" disabled={busy} onClick={logout}>
+                {pending === 'logout' ? (
+                  <Progress>正在退出</Progress>
+                ) : (
+                  <>
+                    <LogOut />
+                    退出
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -296,6 +363,7 @@ export default function Admin({ say }: { say: Message }) {
             <div className="line meal-select">
               <select
                 aria-label="选择饭局"
+                disabled={busy}
                 value={m?.id || 0}
                 onChange={(e) => {
                   select(Number(e.target.value))
@@ -312,6 +380,7 @@ export default function Admin({ say }: { say: Message }) {
               {(tab === 0 || !m) && (
                 <button
                   className={m ? 'soft' : 'primary'}
+                  disabled={busy}
                   onClick={() =>
                     setParty({
                       id: 0,
@@ -340,7 +409,11 @@ export default function Admin({ say }: { say: Message }) {
             <div className="panel meal-card">
               <div className="line">
                 <h2>{m.title}</h2>
-                <button className="link" onClick={() => setParty(m)}>
+                <button
+                  className="link"
+                  disabled={busy}
+                  onClick={() => setParty(m)}
+                >
                   <Pencil />
                   编辑
                 </button>
@@ -367,16 +440,32 @@ export default function Admin({ say }: { say: Message }) {
                     act('meals/' + m.id, { ...m, opened: !m.opened })
                   }
                 >
-                  {m.opened ? '截止点菜' : '重新开放'}
+                  {pending === 'meals/' + m.id && !party ? (
+                    <Progress>更新中</Progress>
+                  ) : m.opened ? (
+                    '截止点菜'
+                  ) : (
+                    '重新开放'
+                  )}
                 </button>
               </div>
             </div>
             <div className="panel meal-card">
               <div className="line">
                 <h2>大家想吃</h2>
-                <button className="primary" disabled={busy} onClick={openChef}>
-                  <Plus size={16} />
-                  大厨加菜
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => refresh(true)}
+                >
+                  {pending === 'chef' ? (
+                    <Progress>加载中</Progress>
+                  ) : (
+                    <>
+                      <Plus size={16} />
+                      大厨加菜
+                    </>
+                  )}
                 </button>
               </div>
               <p className="muted">
@@ -421,13 +510,14 @@ export default function Admin({ say }: { say: Message }) {
               <h2>点菜记录 · {m.orders.length}</h2>
               <button
                 className="link"
-                onClick={() =>
-                  get()
-                    .then(() => say('已刷新'))
-                    .catch((e) => fail(e.message))
-                }
+                disabled={busy}
+                onClick={() => refresh()}
               >
-                刷新记录
+                {pending === 'refresh' ? (
+                  <Progress>刷新中</Progress>
+                ) : (
+                  '刷新记录'
+                )}
               </button>
             </div>
             {!dash.mail && (
@@ -444,6 +534,7 @@ export default function Admin({ say }: { say: Message }) {
               <h2>菜品管理 · {shownDishes.length}</h2>
               <button
                 className="primary"
+                disabled={busy}
                 onClick={() =>
                   dash.categories.length
                     ? setEdit({
@@ -482,7 +573,11 @@ export default function Admin({ say }: { say: Message }) {
               )}
               {shownDishes.map((d) => (
                 <div className="row" key={d.id}>
-                  <button className="editline" onClick={() => setEdit(d)}>
+                  <button
+                    className="editline"
+                    disabled={busy}
+                    onClick={() => setEdit(d)}
+                  >
                     <div className="mini">
                       <Art {...d} priority="nearby" />
                     </div>
@@ -506,11 +601,18 @@ export default function Admin({ say }: { say: Message }) {
                       act('availability/' + d.id, { active: !d.active })
                     }
                   >
-                    {d.active ? <Eye /> : <EyeOff />}
+                    {pending === 'availability/' + d.id ? (
+                      <Progress />
+                    ) : d.active ? (
+                      <Eye />
+                    ) : (
+                      <EyeOff />
+                    )}
                   </button>
                   <button
                     aria-label={'更多操作 · ' + d.name}
                     className="icon"
+                    disabled={busy}
                     onClick={() => more(d)}
                   >
                     <MoreHorizontal size={20} />
@@ -521,7 +623,11 @@ export default function Admin({ say }: { say: Message }) {
           </>
         )}
         {manageDish && (
-          <Sheet title={manageDish.name} close={() => !busy && more(undefined)}>
+          <Sheet
+            busy={busy}
+            title={manageDish.name}
+            close={() => !busy && more(undefined)}
+          >
             <div className="body settings">
               <button
                 className="link"
@@ -542,8 +648,14 @@ export default function Admin({ say }: { say: Message }) {
                   ) && act('dishes/' + manageDish.id, undefined, true)
                 }
               >
-                <Trash />
-                删除菜品
+                {busy ? (
+                  <Progress>删除中</Progress>
+                ) : (
+                  <>
+                    <Trash />
+                    删除菜品
+                  </>
+                )}
               </button>
               {error && <p role="alert">{error}</p>}
             </div>
@@ -561,6 +673,7 @@ export default function Admin({ say }: { say: Message }) {
             >
               <input
                 placeholder="分类名称"
+                disabled={busy}
                 aria-label="分类名称"
                 maxLength={32}
                 value={category.name}
@@ -568,7 +681,13 @@ export default function Admin({ say }: { say: Message }) {
                 required
               />
               <button className="primary" disabled={busy}>
-                {category.id ? '保存' : '添加分类'}
+                {pending.startsWith('categories/') ? (
+                  <Progress>保存中</Progress>
+                ) : category.id ? (
+                  '保存'
+                ) : (
+                  '添加分类'
+                )}
               </button>
               {!!category.id && (
                 <button
@@ -589,6 +708,7 @@ export default function Admin({ say }: { say: Message }) {
                 <span className="spacer" />
                 <button
                   className="icon"
+                  disabled={busy}
                   onClick={() => setCat(c)}
                   aria-label={'编辑' + c.name}
                 >
@@ -600,9 +720,14 @@ export default function Admin({ say }: { say: Message }) {
                     confirm('删除分类「' + c.name + '」？') &&
                     act('categories/' + c.id, undefined, true)
                   }
+                  disabled={busy}
                   aria-label={'删除' + c.name}
                 >
-                  <Trash />
+                  {pending === 'delete:categories/' + c.id ? (
+                    <Progress />
+                  ) : (
+                    <Trash />
+                  )}
                 </button>
               </div>
             ))}
@@ -612,9 +737,19 @@ export default function Admin({ say }: { say: Message }) {
           <section className="panel">
             <div className="line">
               <h2>采购清单</h2>
-              <button className="link" disabled={busy} onClick={openChef}>
-                {m.plan.length ? '调整菜单' : '大厨加菜'}
-                <ChevronRight />
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => refresh(true)}
+              >
+                {pending === 'chef' ? (
+                  <Progress>加载中</Progress>
+                ) : (
+                  <>
+                    {m.plan.length ? '调整菜单' : '大厨加菜'}
+                    <ChevronRight />
+                  </>
+                )}
               </button>
             </div>
             {m.plan.length ? (
@@ -628,6 +763,11 @@ export default function Admin({ say }: { say: Message }) {
             {!!m.shopping.length && (
               <ShoppingList
                 items={m.shopping}
+                saving={
+                  pending.startsWith('shopping/' + m.id + '/')
+                    ? Number(pending.split('/')[2])
+                    : undefined
+                }
                 busy={busy}
                 pendingOnly={pendingOnly}
                 filter={filterShopping}
@@ -641,15 +781,16 @@ export default function Admin({ say }: { say: Message }) {
           </section>
         )}
         {tab === 4 && (
-          <Pantry items={dash.ingredients} reload={get} say={say} />
+          <Pantry items={dash.ingredients} reload={reloadAfterSave} say={say} />
         )}
         {tab === 5 && (
-          <QuotesPanel quotes={dash.quotes || []} act={act} busy={busy} />
+          <QuotesPanel quotes={dash.quotes || []} act={act} pending={pending} />
         )}
         {party && (
           <Sheet
             title={party.id ? '编辑饭局' : '新建饭局'}
             close={close}
+            busy={busy}
             dirty={
               party.id
                 ? party !== m
@@ -662,7 +803,7 @@ export default function Admin({ say }: { say: Message }) {
                 act('meals/' + party.id, party)
               }}
             >
-              <div className="body">
+              <div className="body" inert={busy}>
                 <label>
                   饭局名称
                   <input
@@ -703,7 +844,7 @@ export default function Admin({ say }: { say: Message }) {
               </div>
               <footer>
                 <button className="primary wide" disabled={busy}>
-                  保存饭局
+                  {busy ? <Progress>保存中</Progress> : '保存饭局'}
                 </button>
               </footer>
             </form>

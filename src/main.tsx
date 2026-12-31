@@ -34,6 +34,7 @@ import {
   type Message,
 } from './shared'
 import { Panda, Art } from './Art'
+import { Progress, PageStatus } from './Feedback'
 import { DishBrowser, DishOptions, useDishFilters } from './DishBrowser'
 import {
   guestCart,
@@ -50,7 +51,17 @@ import { SkinPicker, SkinProvider, useSkin } from './Skin'
 import './skins.css'
 
 const GuestCatalog = memo(DishBrowser)
-const Admin = lazy(() => import('./Admin'))
+const Admin = lazy(() =>
+  import('./Admin').catch(() => ({
+    default: () => (
+      <PageStatus
+        label="正在打开厨房"
+        error="厨房页面加载失败，请检查网络后重试。"
+        home
+      />
+    ),
+  })),
+)
 const invite = location.pathname.startsWith('/i/')
   ? location.pathname.slice(3)
   : ''
@@ -125,11 +136,7 @@ function OrderEmpty({
         <Icon size={28} strokeWidth={1.25} />
       </div>
       <h3>{history ? '还没有点菜记录' : '今天想吃点什么？'}</h3>
-      <p>
-        {history
-          ? '下单后，记录会保存在这个浏览器里。'
-          : '点菜名挑口味，点加号直接选菜。'}
-      </p>
+      {history && <p>记录只保存在这个浏览器里。</p>}
       {onBrowse && (
         <button type="button" onClick={onBrowse}>
           {history ? '看看菜单' : '去选菜'}{' '}
@@ -140,9 +147,41 @@ function OrderEmpty({
   )
 }
 
+// Keep native link navigation, including opening the kitchen in another tab.
+function KitchenLink() {
+  const [opening, setOpening] = useState(false)
+  useEffect(() => {
+    if (!opening) return
+    const reset = () => setOpening(false)
+    const timer = window.setTimeout(reset, 15000)
+    window.addEventListener('pageshow', reset)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pageshow', reset)
+    }
+  }, [opening])
+  return (
+    <a
+      href="/admin"
+      title="厨房管理"
+      aria-label={opening ? '正在打开厨房' : '厨房管理'}
+      onClick={(e) => {
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey)
+          setOpening(true)
+      }}
+    >
+      {opening ? <Progress /> : <ChefHat size={18} />}
+      <span>厨房</span>
+    </a>
+  )
+}
+
 function Menu({ say }: { say: Message }) {
   const [tab, setTab] = useState(0)
-  const { data, error, refresh, quote, rollQuote } = useGuestMenu(invite, tab)
+  const { data, error, refresh, refreshing, quote, rollQuote } = useGuestMenu(
+    invite,
+    tab,
+  )
   useEffect(() => {
     if (published) {
       // A shared homepage response must never carry a visitor cookie.
@@ -179,6 +218,7 @@ function Menu({ say }: { say: Message }) {
   const skin = useSkin()
   const compact = skin !== 'classic'
   const [showQuote, setShowQuote] = useState(false)
+
   // Keep the catalogue stable while typing in the checkout form.
   const updateCart = useCallback((next: Pick[]) => {
     setDraft(cartStore.replace(next))
@@ -244,17 +284,12 @@ function Menu({ say }: { say: Message }) {
 
   if (!data)
     return (
-      <div className="empty screen-empty">
-        <span className="panda-frame lg">
-          <Panda />
-        </span>
-        <h3>{error || '熊猫大酒楼开门中…'}</h3>
-        {error && (
-          <a className="soft" href="/">
-            看看常驻菜单
-          </a>
-        )}
-      </div>
+      <PageStatus
+        label="正在加载菜单"
+        error={refreshing ? '' : error}
+        retry={refresh}
+        home={!!invite}
+      />
     )
 
   const { meal, counts, total, dishes, categories } = data
@@ -384,10 +419,7 @@ function Menu({ say }: { say: Message }) {
               {compact ? <ReceiptText size={17} /> : '订单'}
             </button>
             <SkinPicker />
-            <a href="/admin" title="厨房管理" aria-label="厨房管理">
-              <ChefHat size={18} />
-              <span>厨房</span>
-            </a>
+            <KitchenLink />
           </nav>
         </div>
         {meal && (!compact || tab !== 0) && (
@@ -429,8 +461,8 @@ function Menu({ say }: { say: Message }) {
           {tab !== 2 && error && (
             <p role="alert">
               {error}{' '}
-              <button className="link" onClick={refresh}>
-                重新加载
+              <button className="link" disabled={refreshing} onClick={refresh}>
+                {refreshing ? <Progress>加载中</Progress> : '重新加载'}
               </button>
             </p>
           )}
@@ -617,7 +649,7 @@ function Menu({ say }: { say: Message }) {
       )}
 
       {checkout && !current && (
-        <Sheet title="我的点菜单" close={() => !busy && setCheckout(false)}>
+        <Sheet title="我的点菜单" busy={busy} close={() => setCheckout(false)}>
           {undo}
           {!cart.length ? (
             <OrderEmpty
@@ -666,6 +698,7 @@ function Menu({ say }: { say: Message }) {
                   怎么称呼你？ <small>选填</small>
                   <input
                     placeholder="你的昵称"
+                    disabled={busy}
                     maxLength={24}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -676,6 +709,7 @@ function Menu({ say }: { say: Message }) {
                   <textarea
                     rows={2}
                     placeholder="有什么忌口或偏好，告诉大厨吧"
+                    disabled={busy}
                     maxLength={300}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -695,11 +729,13 @@ function Menu({ say }: { say: Message }) {
                   disabled={busy || !canOrder}
                   onClick={submit}
                 >
-                  {busy
-                    ? '提交中…'
-                    : canOrder
-                      ? `提交给熊猫大厨（${cart.length} 道菜）`
-                      : '已截止点菜'}
+                  {busy ? (
+                    <Progress>正在提交点菜单</Progress>
+                  ) : canOrder ? (
+                    `提交给熊猫大厨（${cart.length} 道菜）`
+                  ) : (
+                    '已截止点菜'
+                  )}
                 </button>
               </footer>
             </>

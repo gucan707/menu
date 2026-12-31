@@ -1,4 +1,5 @@
 import { apiBase } from './endpoints'
+import { Progress } from './Feedback'
 import { useState, useRef, useEffect } from 'react'
 import {
   Check,
@@ -387,7 +388,8 @@ export function Pantry({
   const [text, set] = useState('')
   const [draft, edit] = useState<PantryItem>(),
     [error, fail] = useState(''),
-    [busy, wait] = useState(false)
+    [operation, wait] = useState('')
+  const busy = !!operation
   const rows = items
     .filter((i) => normalize(i.name).includes(normalize(text)))
     .sort(
@@ -397,7 +399,7 @@ export function Pantry({
   async function submit(remove = false) {
     if (!draft || busy) return
     if (remove && !confirm('确认从食材库删除「' + draft.name + '」？')) return
-    wait(true)
+    wait(remove ? 'delete' : 'save')
     fail('')
     try {
       await api(
@@ -412,7 +414,7 @@ export function Pantry({
     } catch (e) {
       fail((e as Error).message)
     } finally {
-      wait(false)
+      wait('')
     }
   }
   return (
@@ -464,7 +466,8 @@ export function Pantry({
               : !!(draft.name || draft.unit)
           }
           title={draft.id ? '编辑食材' : '新增食材'}
-          close={() => !busy && edit(undefined)}
+          busy={busy}
+          close={() => edit(undefined)}
         >
           <form
             onSubmit={(e) => {
@@ -472,7 +475,7 @@ export function Pantry({
               submit()
             }}
           >
-            <div className="body">
+            <div className="body" inert={busy}>
               <label>
                 食材名称
                 <input
@@ -525,15 +528,25 @@ export function Pantry({
                   onClick={() => submit(true)}
                   disabled={busy}
                 >
-                  <Trash />
-                  删除
+                  {operation === 'delete' ? (
+                    <Progress>删除中</Progress>
+                  ) : (
+                    <>
+                      <Trash />
+                      删除
+                    </>
+                  )}
                 </button>
               )}
               <button
                 className="primary grow"
                 disabled={busy || !draft.name.trim()}
               >
-                保存食材
+                {operation === 'save' ? (
+                  <Progress>保存中</Progress>
+                ) : (
+                  '保存食材'
+                )}
               </button>
             </footer>
           </form>
@@ -545,13 +558,18 @@ export function Pantry({
 
 export function ExportButton() {
   const [open, toggle] = useState(false),
-    [busy, wait] = useState(false),
+    [format, wait] = useState(''),
     [error, fail] = useState('')
-  async function download() {
-    wait(true)
+  const busy = !!format
+  async function download(type: 'zip' | 'json') {
+    if (busy) return
+    wait(type)
     fail('')
     try {
-      const r = await fetch(apiBase + 'admin/export.zip', { credentials: 'include' })
+      const r = await fetch(
+        apiBase + (type === 'zip' ? 'admin/export.zip' : 'admin/export'),
+        { credentials: 'include', signal: AbortSignal.timeout(300000) },
+      )
       if (!r.ok)
         throw Error(
           (await r.json().catch(() => null))?.detail || '导出失败，请稍后重试',
@@ -561,16 +579,22 @@ export function ExportButton() {
       link.download =
         r.headers
           .get('content-disposition')
-          ?.match(/filename="([^"]+)"/)?.[1] || 'menu.zip'
+          ?.match(/filename="([^"]+)"/)?.[1] || 'menu.' + type
       document.body.appendChild(link)
       link.click()
       link.remove()
       setTimeout(() => URL.revokeObjectURL(link.href), 60000)
       toggle(false)
     } catch (e) {
-      fail((e as Error).message)
+      fail(
+        (e as Error).name === 'TimeoutError'
+          ? '导出超时，请稍后重试。'
+          : e instanceof TypeError
+            ? '下载失败，请检查网络。'
+            : (e as Error).message,
+      )
     } finally {
-      wait(false)
+      wait('')
     }
   }
   return (
@@ -586,7 +610,7 @@ export function ExportButton() {
         导出数据
       </button>
       {open && (
-        <Sheet title="导出全部数据" close={() => !busy && toggle(false)}>
+        <Sheet title="导出全部数据" busy={busy} close={() => toggle(false)}>
           <div className="body">
             <b>完整压缩包 · ZIP</b>
             <p className="muted">
@@ -600,15 +624,33 @@ export function ExportButton() {
             <p className="muted">
               导出含客人隐私，请妥善保管。不会导出登录会话、原邀请口令、密钥或未关联的旧图。
             </p>
-            <a className="link" href={apiBase + 'admin/export'} download>
-              仅下载 JSON（不含图片）
-            </a>
+            <button
+              className="link"
+              disabled={busy}
+              onClick={() => download('json')}
+            >
+              {format === 'json' ? (
+                <Progress>正在导出 JSON</Progress>
+              ) : (
+                '仅下载 JSON（不含图片）'
+              )}
+            </button>
             {error && <p role="alert">{error}</p>}
           </div>
           <footer>
-            <button className="primary wide" onClick={download} disabled={busy}>
-              <FileArchive />
-              {busy ? '正在打包，请稍候…' : '下载完整 ZIP'}
+            <button
+              className="primary wide"
+              onClick={() => download('zip')}
+              disabled={busy}
+            >
+              {format === 'zip' ? (
+                <Progress>正在打包，请稍候…</Progress>
+              ) : (
+                <>
+                  <FileArchive />
+                  下载完整 ZIP
+                </>
+              )}
             </button>
           </footer>
         </Sheet>

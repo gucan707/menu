@@ -1,3 +1,4 @@
+import { Progress } from './Feedback'
 import { SkinPicker } from './Skin'
 import { useState, useEffect } from 'react'
 import {
@@ -450,14 +451,16 @@ export function ChefMenu({
   save,
   close,
   busy,
+  refreshing,
   error,
   reload,
 }: {
   party: Party
   dash: Dashboard
-  save: (url: string, data: Serving[]) => Promise<void>
+  save: (url: string, data: Serving[]) => Promise<unknown>
   close: () => void
   busy: boolean
+  refreshing: boolean
   error: string
   reload: () => Promise<boolean>
 }) {
@@ -715,9 +718,10 @@ export function ChefMenu({
       {review && !current && (
         <Sheet
           title={'最终菜单 · ' + draft.length + ' 道 / ' + total + ' 份'}
-          close={() => !busy && showReview(false)}
+          busy={busy}
+          close={() => showReview(false)}
         >
-          <div className="body">
+          <div className="body" inert={busy}>
             <p>
               {m.title} · {partySize(m.guests)} · {m.orders.length} 份点单
             </p>
@@ -784,13 +788,17 @@ export function ChefMenu({
                 )
               }
             >
-              {busy
-                ? '保存中…'
-                : m.opened
-                  ? '截止点菜并确认菜单'
-                  : m.plan.length
-                    ? '更新采购清单'
-                    : '生成采购清单'}
+              {refreshing ? (
+                <Progress>刷新点单中</Progress>
+              ) : busy ? (
+                <Progress>保存中</Progress>
+              ) : m.opened ? (
+                '截止点菜并确认菜单'
+              ) : m.plan.length ? (
+                '更新采购清单'
+              ) : (
+                '生成采购清单'
+              )}
             </button>
           </footer>
         </Sheet>

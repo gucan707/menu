@@ -1,3 +1,4 @@
+import { Progress } from './Feedback'
 import { Check, ClipboardCopy } from 'lucide-react'
 import type { Ingredient } from './shared'
 import './shopping.css'
@@ -29,6 +30,7 @@ function groupItems(items: Ingredient[]) {
 export function ShoppingList({
   items,
   busy,
+  saving,
   pendingOnly,
   filter,
   toggle,
@@ -36,6 +38,7 @@ export function ShoppingList({
 }: {
   items: Ingredient[]
   busy: boolean
+  saving?: number
   pendingOnly: boolean
   filter: (pending: boolean) => void
   toggle: (index: number) => void
@@ -77,7 +80,13 @@ export function ShoppingList({
         disabled={busy}
         onClick={() => toggle(item.index)}
       >
-        <span>{item.done && <Check size={16} />}</span>
+        <span>
+          {saving === item.index ? (
+            <Progress />
+          ) : (
+            item.done && <Check size={16} />
+          )}
+        </span>
         {single && (
           <>
             {item.name}

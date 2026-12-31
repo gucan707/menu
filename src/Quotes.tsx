@@ -1,18 +1,20 @@
+import { Progress } from './Feedback'
 import { useState } from 'react'
 import { Check, Pencil, Plus, Search, Trash, X } from 'lucide-react'
 import { type Quote } from './shared'
 
-type Action = (url: string, data?: unknown, del?: boolean) => Promise<void>
+type Action = (url: string, data?: unknown, del?: boolean) => Promise<boolean>
 
 export function QuotesPanel({
   quotes,
   act,
-  busy,
+  pending,
 }: {
   quotes: Quote[]
   act: Action
-  busy: boolean
+  pending: string
 }) {
+  const busy = !!pending
   const [draft, setDraft] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all')
@@ -35,18 +37,19 @@ export function QuotesPanel({
     e.preventDefault()
     const text = draft.trim()
     if (!text || busy) return
-    await act('quotes/0', { text, active: true })
-    setDraft('')
+    if (await act('quotes/0', { text, active: true })) setDraft('')
   }
 
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault()
     if (!editing || !editing.text.trim() || busy) return
-    await act('quotes/' + editing.id, {
-      text: editing.text.trim(),
-      active: editing.active,
-    })
-    setEditing(null)
+    if (
+      await act('quotes/' + editing.id, {
+        text: editing.text.trim(),
+        active: editing.active,
+      })
+    )
+      setEditing(null)
   }
 
   return (
@@ -55,7 +58,8 @@ export function QuotesPanel({
         <div>
           <h2>熊猫大厨语录</h2>
           <small>
-            共 {quotes.length} 条 · 启用中 {enabledCount} 条（客人进菜单或点气泡会随机展示）
+            共 {quotes.length} 条 · 启用中 {enabledCount}{' '}
+            条（客人进菜单或点气泡会随机展示）
           </small>
         </div>
       </div>
@@ -65,11 +69,18 @@ export function QuotesPanel({
           placeholder="写一条新的无厘头语录，回车直接添加"
           maxLength={120}
           value={draft}
+          disabled={busy}
           onChange={(e) => setDraft(e.target.value)}
         />
         <button className="primary" disabled={busy || !draft.trim()}>
-          <Plus size={16} />
-          添加语录
+          {pending === 'quotes/0' ? (
+            <Progress>添加中</Progress>
+          ) : (
+            <>
+              <Plus size={16} />
+              添加语录
+            </>
+          )}
         </button>
       </form>
 
@@ -117,6 +128,7 @@ export function QuotesPanel({
                     maxLength={120}
                     autoFocus
                     value={editing.text}
+                    disabled={busy}
                     onChange={(e) =>
                       setEditing({ ...editing, text: e.target.value })
                     }
@@ -126,12 +138,19 @@ export function QuotesPanel({
                     type="submit"
                     disabled={busy || !editing.text.trim()}
                   >
-                    <Check size={15} />
-                    保存
+                    {pending === 'quotes/' + q.id ? (
+                      <Progress>保存中</Progress>
+                    ) : (
+                      <>
+                        <Check size={15} />
+                        保存
+                      </>
+                    )}
                   </button>
                   <button
                     className="soft"
                     type="button"
+                    disabled={busy}
                     onClick={() => setEditing(null)}
                   >
                     <X size={15} />
@@ -153,12 +172,19 @@ export function QuotesPanel({
                         })
                       }
                     >
-                      {q.active ? '启用中' : '已停用'}
+                      {pending === 'quotes/' + q.id ? (
+                        <Progress />
+                      ) : q.active ? (
+                        '启用中'
+                      ) : (
+                        '已停用'
+                      )}
                     </button>
                     <button
                       type="button"
                       className="icon"
                       aria-label="编辑语录"
+                      disabled={busy}
                       onClick={() => setEditing({ ...q })}
                     >
                       <Pencil size={15} />
@@ -173,7 +199,11 @@ export function QuotesPanel({
                           act('quotes/' + q.id, undefined, true)
                       }}
                     >
-                      <Trash size={15} />
+                      {pending === 'delete:quotes/' + q.id ? (
+                        <Progress />
+                      ) : (
+                        <Trash size={15} />
+                      )}
                     </button>
                   </div>
                 </>

@@ -53,9 +53,13 @@ export function Photo({
         decoding="async"
         data-src={defer ? src : undefined}
         src={defer ? undefined : src}
+        onLoad={(event) => {
+          event.currentTarget.dataset.ready = 'true'
+        }}
         onError={(event) => {
           const img = event.currentTarget
           if (key && img.src !== url) img.src = url
+          else img.dataset.ready = 'true'
         }}
       />
     </div>

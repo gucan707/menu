@@ -93,33 +93,61 @@ export type Dashboard = Catalog & {
   tos: boolean
 }
 export type Message = (s: string) => void
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 export async function api<T>(
   path: string,
   body?: unknown,
   method = body === undefined ? 'GET' : 'POST',
 ): Promise<T> {
   const file = body instanceof Blob
-  const r = await fetch(apiBase + path, {
-    credentials: 'include',
-    method,
-    headers: {
-      'X-Menu': '1',
-      ...(file ? {} : { 'Content-Type': 'application/json' }),
-    },
-    body: file ? body : JSON.stringify(body),
-  })
-  const data = await r.json().catch(() => ({}))
-  if (!r.ok)
-    throw Error(
-      typeof data.detail === 'string'
-        ? data.detail
-        : r.status === 422
-          ? '有内容未填或过长，请检查'
-          : r.status === 413
-            ? '内容太大，请精简后重试'
-            : '操作失败，请稍后重试',
+  const read = method === 'GET' || path === 'login'
+  const controller = new AbortController()
+  const timer = window.setTimeout(
+    () => controller.abort(),
+    read ? 15000 : 60000,
+  )
+  try {
+    const r = await fetch(apiBase + path, {
+      credentials: 'include',
+      signal: controller.signal,
+      method,
+      headers: {
+        'X-Menu': '1',
+        ...(file ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: file ? body : JSON.stringify(body),
+    })
+    const data = await r.json().catch((e) => {
+      if (r.ok || controller.signal.aborted) throw e
+      return {}
+    })
+    if (!r.ok)
+      throw new ApiError(
+        r.status,
+        typeof data.detail === 'string'
+          ? data.detail
+          : r.status === 422
+            ? '有内容未填或过长，请检查'
+            : r.status === 413
+              ? '内容太大，请精简后重试'
+              : '操作失败，请稍后重试',
+      )
+    return data
+  } catch (e) {
+    if (e instanceof ApiError) throw e
+    const message = controller.signal.aborted ? '连接超时' : '暂时无法连接服务'
+    throw new Error(
+      message + (read ? '，请检查网络后重试。' : '，请先确认操作结果。'),
     )
-  return data
+  } finally {
+    clearTimeout(timer)
+  }
 }
 export function partySize(guests: number) {
   return guests ? `预计 ${guests} 人` : '人数待定'
@@ -142,6 +170,7 @@ export function useUnsavedChanges(dirty: boolean) {
 }
 export function Sheet({
   title,
+  busy = false,
   thumbnail,
   fullImage,
   subtitle,
@@ -150,6 +179,7 @@ export function Sheet({
   close,
 }: {
   title: string
+  busy?: boolean
   thumbnail?: ReactNode
   fullImage?: ReactNode
   subtitle?: string
@@ -161,6 +191,7 @@ export function Sheet({
   const preview = useRef<HTMLDialogElement>(null)
   const [showFullImage, setShowFullImage] = useState(false)
   function dismiss() {
+    if (busy) return
     if (!dirty || confirm('还有修改未保存，确定放弃修改吗？')) close()
   }
   useUnsavedChanges(dirty)
@@ -211,6 +242,7 @@ export function Sheet({
               type="button"
               className="icon"
               aria-label="关闭"
+              disabled={busy}
               onClick={dismiss}
             >
               <X />

@@ -1,3 +1,4 @@
+import { Progress } from './Feedback'
 import { useState } from 'react'
 import { Upload, X } from 'lucide-react'
 import { api, Sheet, type Dashboard, type Dish, type Option } from './shared'
@@ -31,7 +32,7 @@ const presets: Option[] = [
 type DishEditorProps = {
   initial: Dish
   dash: Dashboard
-  save: (url: string, data: unknown) => Promise<void>
+  save: (url: string, data: unknown) => Promise<unknown>
   busy: boolean
   close: () => void
   error: string
@@ -67,6 +68,7 @@ async function upload(file: File) {
       method: 'POST',
       body: form,
       credentials: 'omit',
+      signal: AbortSignal.timeout(90000),
     })
     if (!result.ok) throw Error('图片上传失败，请检查存储配置')
   }
@@ -98,6 +100,7 @@ export function DishEditor({
     <Sheet
       title={d.id ? '编辑菜品' : '添加菜品'}
       close={close}
+      busy={busy}
       dirty={
         pendingBatch ||
         uploading ||
@@ -107,6 +110,7 @@ export function DishEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault()
+          if (busy || uploading || pendingBatch) return
           save('dishes/' + d.id, {
             ...d,
             options: d.options.map((o) => ({
@@ -119,7 +123,7 @@ export function DishEditor({
           })
         }}
       >
-        <div className="body dish-editor">
+        <div className="body dish-editor" inert={busy}>
           <div className="line dish-photo">
             <div className="mini big">
               <Art {...d} />
@@ -128,8 +132,14 @@ export function DishEditor({
               {dash.tos ? '上传至 TOS' : '保存在本机'}
             </small>
             <label className="soft">
-              <Upload />
-              {uploading ? '上传中…' : '更换图片'}
+              {uploading ? (
+                <Progress>上传中</Progress>
+              ) : (
+                <>
+                  <Upload />
+                  更换图片
+                </>
+              )}
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -138,12 +148,19 @@ export function DishEditor({
                 onChange={async (e) => {
                   const file = e.target.files?.[0]
                   if (!file) return
+                  e.currentTarget.value = ''
                   start(true)
                   fail('')
                   try {
                     change(await upload(file))
                   } catch (e) {
-                    fail((e as Error).message)
+                    fail(
+                      (e as Error).name === 'TimeoutError'
+                        ? '上传超时，请重新选择图片。'
+                        : e instanceof TypeError
+                          ? '图片上传失败，请检查网络。'
+                          : (e as Error).message,
+                    )
                   } finally {
                     start(false)
                   }
@@ -155,6 +172,7 @@ export function DishEditor({
                 type="button"
                 className="icon"
                 aria-label="移除菜品图片"
+                disabled={uploading}
                 onClick={() => change({ image: '', url: '' })}
               >
                 <X />
@@ -313,7 +331,13 @@ export function DishEditor({
             className="primary grow"
             disabled={busy || uploading || pendingBatch}
           >
-            保存菜品
+            {busy ? (
+              <Progress>保存中</Progress>
+            ) : uploading ? (
+              '等待图片上传'
+            ) : (
+              '保存菜品'
+            )}
           </button>
         </footer>
       </form>

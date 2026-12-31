@@ -294,6 +294,33 @@ p:empty {
   overflow: hidden;
   border-radius: inherit;
 }
+.photo:has(img:not([data-ready])) {
+  background-color: var(--biscuit);
+}
+.photo img[src]:not([data-ready]) {
+  background: linear-gradient(
+      100deg,
+      transparent 32%,
+      #ffffffb0 50%,
+      transparent 68%
+    )
+    100% 0 / 260% 100%;
+  animation: photo-loading 1.5s 0.35s ease-in-out 3;
+}
+@keyframes photo-loading {
+  to {
+    background-position: -60% 0;
+  }
+}
+.sync-warning {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  font-size: 12px;
+}
 .art > svg {
   transform: scale(1.36);
 }
@@ -658,6 +685,47 @@ dialog::backdrop {
 .screen-empty {
   min-height: 60dvh;
 }
+.boot {
+  animation: reveal-status 120ms 140ms backwards;
+}
+.page-status {
+  font-size: 13px;
+  color: var(--ink-2);
+  animation: reveal-status 120ms 140ms backwards;
+}
+.page-status small {
+  min-height: 1.5em;
+  font-size: 12px;
+}
+.waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.waiting > i {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  animation: wait-spin 750ms linear infinite;
+}
+button:disabled:has(.waiting) {
+  cursor: progress;
+  opacity: 0.8;
+}
+@keyframes wait-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes reveal-status {
+  from {
+    opacity: 0;
+  }
+}
 
 .empty > svg {
   width: 54px;
@@ -709,7 +777,7 @@ dialog::backdrop {
   margin-top: 6px;
 }
 
-.shopping span:first-child {
+.shopping > span:first-child {
   width: 22px;
   height: 22px;
   display: grid;
@@ -724,7 +792,7 @@ dialog::backdrop {
   color: var(--muted);
 }
 
-.shopping.done span:first-child {
+.shopping.done > span:first-child {
   background: var(--ink);
   color: #fff;
   border-color: var(--ink);
