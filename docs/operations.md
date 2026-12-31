@@ -106,3 +106,18 @@ sqlite3 restored.db 'PRAGMA integrity_check; SELECT count(*) FROM orders;'
 默认仍使用本机的 `dist/`。生产发布可额外执行 `vite build --base https://static.xiong35.cn/apps/menu/ --outDir dist-cdn`。只发布 `dist-cdn/assets/` 下带哈希的 JS、CSS 和图标，保留旧版本至少 30 天。不要上传 HTML、接口、数据库、原图或备份。先验证 CDN 的文件内容、类型和跨域响应头，再在该版本目录建立 `.cdn-ready`。同时存在机器开关 `/etc/menu/cdn.enabled` 时，首页和邀请页才使用 CDN 入口。移走机器开关，刷新页面即回到原站。厨房、演示环境和 API 始终使用原站。
 
 首道菜同时是首个分类的招牌菜时，CDN 页面会预加载这道菜的 480 像素图片。更换图片域名或 CDN 路径时，同步核对 `server/guest_payload.py` 和 `src/Photo.tsx`。首图以外的菜单照片在接近视口时加载，精选和列表共用同一张精选图。普通列表图和推荐图分别读取 `images/240/` 和 `images/480/` 下同名 WebP。独立任务根据公开菜单补图，图片未就绪时浏览器改读原图。详情和导出仍用原图。新增图片应使用新文件名，以免旧缓存影响展示。
+
+### 可选的独立静态首页与公开菜单
+
+默认部署仍由 FastAPI 提供网页、首屏数据和同域 `/api/`。下面的拆分方式只用于已经配置独立 API 的站点。构建、上传并验证 `dist-cdn/assets/` 后，发布器从当前版本的 `dist-cdn/index.html` 生成两份空页面，均在 head 内加上 `<meta name="menu-api" content="https://api.xiong35.cn/menu/">`。换域名时同步修改 `src/endpoints.ts`、发布器和代理配置。域名固定在代码中，不能让地址参数决定登录凭据发往哪里。
+
+| 路径 | 内容和更新方式 |
+| --- | --- |
+| `/` | 静态首页，在 head 中加 `<link rel="preload" href="/menu.json" as="fetch" crossorigin="anonymous">`。脚本和数据并行加载，不在网页里嵌入菜品。 |
+| `/menu.json` | 只取本机无参数 `GET /api/menu`。校验无饭局、订单、备注和下架菜，增加以秒为单位的 `validUntil`。维护或下线时替换为 `{"available":false}`。 |
+| `/admin`、`/i/…` | 只返回无预加载的静态页面，私有内容全部由 API 校验后提供。禁止把带邀请的响应或管理数据作为快照。 |
+| 独立 API | 将 `https://api.xiong35.cn/menu/` 映射至原站 `/api/`。仅允许菜单站点跨域携带凭据，保留 Origin 和 X-Menu 校验。管理端首次切换需重新登录。 |
+
+在菜单服务中设置 `MENU_PUBLIC_SNAPSHOT=1`。发布器监听 `MENU_DATA/snapshot.request`，启动、内容变更、手动同步、站点状态变化时重新发布。每分钟检查失败或漏掉的更新，最长五分钟重写一次数据，十分钟后旧数据失效。发布与数据库写入异步，写入后验证 TOS 正文。首页和 JSON 在 CDN 缓存 15 秒，浏览器不持久缓存。更新失败、过期或下载超时，客户端改查实时 API，提交订单始终由服务器重新校验。页面打开时单独上报一次访问。
+
+控制套接字的 `summary` 返回 `snapshot`，`sync` 触发重传。排障时比较公开 JSON 与无参数接口，检查同步时间，并实测下线和恢复。回滚时先恢复原站入口，保留 API 和旧版资源供已打开页面使用。

@@ -93,6 +93,24 @@ class Operations:
             c.row_factory = sqlite3.Row
             yield c
 
+    def request_snapshot(self):
+        # The separate publisher only needs a wake-up signal, never guest data.
+        if os.getenv("MENU_PUBLIC_SNAPSHOT") == "1":
+            try:
+                (self.directory / "snapshot.request").touch()
+            except OSError:
+                LOG.error("Could not signal public menu update")
+
+    def snapshot_status(self):
+        if os.getenv("MENU_PUBLIC_SNAPSHOT") != "1":
+            return None
+        try:
+            info = json.loads(Path("/var/lib/menu-site/status.json").read_text())
+            return dict(written=int(info.get("written", 0)), failed=bool(info.get("failed")),
+                        checked=int(info["checked"]), available=bool(info.get("available")))
+        except (OSError, ValueError, TypeError, KeyError):
+            return dict(written=0, failed=False, checked=0, available=False)
+
     def allowed(self, host):
         if self.mode == "online":
             return True
@@ -133,7 +151,7 @@ class Operations:
         return dict(name=row["name"], description=row["description"], origin=self.origin,
                     mode=row["mode"], vpn=bool(self.network), managed=self.managed,
                     views=[daily.get(i, 0) for i in range(today-29, today+1)],
-                    visitors=visitors, orders=orders,
+                    visitors=visitors, orders=orders, snapshot=self.snapshot_status(),
                     backup=dict(ready=bool(self.store), enabled=bool(row["enabled"]), days=row["days"],
                                 images=bool(row["images"]), history=history, failed=row["failed"],
                                 running=self.job_lock.locked(),
@@ -190,6 +208,7 @@ class Operations:
             with self.db() as c:
                 c.execute("UPDATE settings SET mode=?", (mode,))
             self.mode = mode
+            self.request_snapshot()
         elif action == "profile":
             name, description = body["name"].strip(), body["description"].strip()
             if not 1 <= len(name) <= 36 or len(description) > 120:
@@ -210,6 +229,8 @@ class Operations:
                     with self.db() as c:
                         c.execute("UPDATE settings SET salt=?, verifier=?", (salt, hashed))
                     self.managed = True
+        elif action == "sync" and os.getenv("MENU_PUBLIC_SNAPSHOT") == "1":
+            self.request_snapshot()
         elif action == "schedule":
             enabled, days, images = body["enabled"], body["days"], body["images"]
             if type(days) != int or not 1 <= days <= 365 or type(enabled) != bool or type(images) != bool:

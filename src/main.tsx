@@ -1,3 +1,4 @@
+import { published } from './endpoints'
 import { createRoot } from 'react-dom/client'
 import {
   memo,
@@ -142,6 +143,12 @@ function OrderEmpty({
 function Menu({ say }: { say: Message }) {
   const [tab, setTab] = useState(0)
   const { data, error, refresh, quote, rollQuote } = useGuestMenu(invite, tab)
+  useEffect(() => {
+    if (published) {
+      // A shared homepage response must never carry a visitor cookie.
+      void api('visit', {}).catch(() => {})
+    }
+  }, [])
   const header = useRef<HTMLElement>(null)
   const restaurant = useRef<HTMLDivElement>(null)
   const ready = !!data

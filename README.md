@@ -6,7 +6,7 @@
 
 [电脑端预览](docs/desktop.png) · MIT · React + TypeScript + FastAPI + SQLite
 
-客人打开首页就能随网页收到菜单。邀请链接只带这一桌的实时信息，后台不带点单数据。页面打开后继续定时更新。部署时请留意[首屏和缓存检查](docs/operations.md)。
+默认部署把菜单随网页送到浏览器。独立静态部署会并行加载首页和公开的 `menu.json`，修改菜品无需重新编译前端。饭局、下单和管理操作仍走实时接口。部署时请留意[首屏和缓存检查](docs/operations.md)。
 
 ## 先在本机体验
 

@@ -1,3 +1,4 @@
+import { apiBase, published } from './endpoints'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GuestData } from './shared'
 
@@ -49,9 +50,45 @@ export function useGuestMenu(invite: string, tab: number) {
     const controller = new AbortController()
     current.current = controller
     try {
+      if (published && !invite) {
+        const cdn = new AbortController()
+        const cancel = () => cdn.abort()
+        const timeout = window.setTimeout(cancel, 3500)
+        controller.signal.addEventListener('abort', cancel)
+        try {
+          const publicMenu = await fetch('/menu.json', {
+            credentials: 'omit',
+            signal: cdn.signal,
+          })
+          if (!publicMenu.ok) throw new Error('Snapshot unavailable')
+          const result = await publicMenu.json()
+          if (!Number.isFinite(result.validUntil) || result.validUntil * 1000 <= Date.now() ||
+              result.meal !== null || !Array.isArray(result.dishes) ||
+              !Array.isArray(result.categories) || !Array.isArray(result.quotes) ||
+              !Array.isArray(result.counts) || result.counts.length || result.total !== 0)
+            throw new Error('Invalid snapshot')
+          if (controller.signal.aborted) return
+          const version = publicMenu.headers.get('ETag') || ''
+          if (!version || version !== tag.current) {
+            tag.current = version
+            setSnapshot({ data: result, tag: version })
+            setQuote((prev) => result.quotes.includes(prev) ? prev : chooseQuote(result))
+          }
+          setError('')
+          return
+        } catch {
+          if (controller.signal.aborted) return
+          // Maintenance and missing snapshots are resolved by the live API.
+          tag.current = ''
+        } finally {
+          clearTimeout(timeout)
+          controller.signal.removeEventListener('abort', cancel)
+        }
+      }
       const response = await fetch(
-        '/api/menu?token=' + encodeURIComponent(invite),
+        apiBase + 'menu?token=' + encodeURIComponent(invite),
         {
+          credentials: 'include',
           headers: {
             'X-Menu': '1',
             ...(tag.current ? { 'If-None-Match': tag.current } : {}),
@@ -61,6 +98,10 @@ export function useGuestMenu(invite: string, tab: number) {
       )
       if (response.status !== 304) {
         const result = await response.json()
+        if (response.status === 503) {
+          setSnapshot(undefined)
+          tag.current = ''
+        }
         if (!response.ok)
           throw new Error(result.detail || '菜单加载失败，请稍后重试')
         if (controller.signal.aborted) return

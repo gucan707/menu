@@ -1,3 +1,4 @@
+import { apiBase } from './endpoints'
 import { useState, useRef, useEffect } from 'react'
 import {
   Check,
@@ -550,7 +551,7 @@ export function ExportButton() {
     wait(true)
     fail('')
     try {
-      const r = await fetch('/api/admin/export.zip')
+      const r = await fetch(apiBase + 'admin/export.zip', { credentials: 'include' })
       if (!r.ok)
         throw Error(
           (await r.json().catch(() => null))?.detail || '导出失败，请稍后重试',
@@ -599,7 +600,7 @@ export function ExportButton() {
             <p className="muted">
               导出含客人隐私，请妥善保管。不会导出登录会话、原邀请口令、密钥或未关联的旧图。
             </p>
-            <a className="link" href="/api/admin/export" download>
+            <a className="link" href={apiBase + 'admin/export'} download>
               仅下载 JSON（不含图片）
             </a>
             {error && <p role="alert">{error}</p>}

@@ -1,3 +1,4 @@
+import { apiBase } from './endpoints'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Expand, X } from 'lucide-react'
 export type Option = {
@@ -98,7 +99,8 @@ export async function api<T>(
   method = body === undefined ? 'GET' : 'POST',
 ): Promise<T> {
   const file = body instanceof Blob
-  const r = await fetch('/api/' + path, {
+  const r = await fetch(apiBase + path, {
+    credentials: 'include',
     method,
     headers: {
       'X-Menu': '1',

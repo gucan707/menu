@@ -161,6 +161,7 @@ async def lifespan(_):
     stop = threading.Event()
     ops = Operations(DATA, business_data, ORIGIN)
     app.state.ops = ops
+    ops.request_snapshot()
     with ExitStack() as stack:
         path = os.getenv("MENU_CONTROL_SOCKET")
         if path:
@@ -209,6 +210,10 @@ async def protect(request: Request, call_next):
         if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > cap:
             return Response(status_code=413)
     resp = await call_next(request)
+    if (request.method in ("POST", "DELETE") and 200 <= resp.status_code < 300
+            and re.fullmatch(r"/api/admin/(categories|dishes|availability|ingredients|quotes)/[0-9]+",
+                             request.url.path)):
+        ops.request_snapshot()
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
@@ -800,6 +805,14 @@ def page(request: Request):
         pass
     response = Response(html, media_type="text/html", headers=headers)
     record_visit(request, response)
+    return response
+
+
+@app.post("/api/visit")
+def visit(request: Request):
+    response = Response(status_code=204)
+    if os.getenv("MENU_PUBLIC_SNAPSHOT") == "1":
+        record_visit(request, response)
     return response
 
 

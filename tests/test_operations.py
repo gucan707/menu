@@ -74,6 +74,27 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual(self.c.get("/api/menu").status_code, 200)
         self.assertEqual(self.c.post("/api/apps", json={"action":"logout"}).status_code, 404)
 
+    def test_snapshot_trigger_and_separate_visits(self):
+        signal = self.path / "snapshot.request"
+        with patch.dict(os.environ, MENU_PUBLIC_SNAPSHOT="1"):
+            self.assertEqual(self.c.get("/api/menu").json()["meal"], None)
+            self.assertEqual(self.send("summary")["views"][-1], 0)
+            self.assertEqual(self.c.post("/api/visit").status_code, 204)
+            self.assertIn("menu_visit", self.c.cookies)
+            self.assertEqual(self.send("summary")["views"][-1], 1)
+            self.assertFalse(signal.exists())
+            self.assertIsNotNone(self.send("sync")["snapshot"])
+            self.assertTrue(signal.exists())
+            signal.unlink()
+            self.c.post("/api/login", json={"password": ""})
+            self.assertEqual(self.c.post("/api/admin/quotes/0", json={"text":"新文案","active":True}).status_code, 200)
+            self.assertTrue(signal.exists())
+            signal.unlink()
+            self.send("mode", mode="offline")
+            self.assertTrue(signal.exists())
+            self.assertEqual(self.c.get("/").status_code, 503)
+            self.assertEqual(self.c.post("/api/visit").status_code, 503)
+
     def test_backup_restore_and_interval(self):
         self.c.post("/api/login", json={"password": ""})
         self.c.post("/api/orders/demo", json={"proof":"1"*64,"items":[{"id":1}]})
