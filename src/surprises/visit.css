@@ -1,0 +1,70 @@
+.menu-visitor {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+}
+.menu-visitor > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.pixel-roach {
+  image-rendering: pixelated;
+  filter: drop-shadow(0 1px 1px #27140440);
+}
+.doupi {
+  filter: drop-shadow(0 3px 2px #2c1b0e33);
+}
+body:has(dialog[open]) .pinned-dishes {
+  display: none;
+}
+.doupi-print {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 32%;
+  height: 32%;
+  transform: rotate(-19deg);
+  color: var(--ink);
+  opacity: 0.2;
+  fill: currentColor;
+}
+.tossed-dish {
+  position: fixed;
+  z-index: 7;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  background: white;
+  box-shadow:
+    0 6px 15px #1c140f38,
+    0 0 0 2px white;
+}
+.paw-spark {
+  width: 42px;
+  height: 42px;
+  opacity: 0;
+  background: #ffbd21;
+  clip-path: polygon(
+    50% 0,
+    57% 36%,
+    92% 8%,
+    68% 44%,
+    100% 54%,
+    64% 60%,
+    80% 96%,
+    51% 69%,
+    34% 100%,
+    36% 65%,
+    0 77%,
+    28% 51%,
+    1% 25%,
+    40% 35%
+  );
+}

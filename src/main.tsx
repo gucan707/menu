@@ -46,6 +46,7 @@ import {
   withReceipt,
   type Pick,
 } from './guestOrders'
+import { useMenuSurprises } from './surprises/useMenuSurprises'
 import { useGuestMenu } from './useGuestMenu'
 import './style.css'
 import './catalog.css'
@@ -248,7 +249,16 @@ function Menu({ say }: { say: Message }) {
   const [problem, setProblem] = useState('')
   const [success, setSuccess] = useState<{ title: string; token: string }>()
   const skin = useSkin()
-
+  const tossed = useMenuSurprises(
+    ready &&
+      tab === 0 &&
+      !current &&
+      !checkout &&
+      !success &&
+      !(skin === 'classic' && filters.searching) &&
+      !error,
+    skin,
+  )
   // Keep the catalogue stable while typing in the checkout form.
   const updateCart = useCallback((next: Pick[]) => {
     setDraft(cartStore.replace(next))
@@ -474,6 +484,7 @@ function Menu({ say }: { say: Message }) {
 
           {tab === 0 && (
             <GuestCatalog
+              tossed={tossed}
               categories={categories}
               dishes={dishes}
               counts={counts}

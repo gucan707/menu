@@ -10,6 +10,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  PawPrint,
   Search,
   Star,
   X,
@@ -336,6 +337,7 @@ export function DishBrowser({
   setCurrent,
   description,
   warning,
+  tossed,
   chef = false,
 }: Catalog & {
   counts: GuestData['counts']
@@ -345,6 +347,7 @@ export function DishBrowser({
   setCurrent: (dish: Dish) => void
   description?: (dish: Dish) => string
   warning?: (dish: Dish) => string
+  tossed?: ReadonlySet<string>
   chef?: boolean
 }) {
   const { cat, setCat, search, setSearch, searching, setSearching } = filters
@@ -439,6 +442,7 @@ export function DishBrowser({
       (picks && d.featured) ||
       (skin === 'draft' && d === dishes[0] && d.featured)
     const first = feature ? index === 0 : !picks && d === sections[0]?.items[0]
+    const photoKey = (feature ? 'featured:' : 'list:') + d.id
     const picked = selection(d.id)
     const count = orderCounts.get(d.id) || 0
     const alert = warning?.(d)
@@ -464,12 +468,19 @@ export function DishBrowser({
           aria-description={count ? count + ' 份点单' : undefined}
           onClick={() => setCurrent(d)}
         />
-        <div className={feature ? 'feat-art' : 'dish-thumb'}>
-          <Art
-            {...d}
-            preview={large ? 480 : 240}
-            priority={first ? 'first' : 'nearby'}
-          />
+        <div
+          className={feature ? 'feat-art' : 'dish-thumb'}
+          data-menu-photo={chef ? undefined : photoKey}
+        >
+          {tossed?.has(photoKey) ? (
+            <PawPrint className="doupi-print" aria-hidden="true" />
+          ) : (
+            <Art
+              {...d}
+              preview={large ? 480 : 240}
+              priority={first ? 'first' : 'nearby'}
+            />
+          )}
           {feature && (
             <span className="plate-number">{padNumber(index + 1)}</span>
           )}
