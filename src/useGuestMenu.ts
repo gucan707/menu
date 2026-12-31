@@ -57,7 +57,8 @@ export function useGuestMenu(invite: string, tab: number) {
         controller.signal.addEventListener('abort', cancel)
         try {
           const publicMenu = await fetch('/menu.json', {
-            credentials: 'omit',
+            // Match the anonymous preload so the browser can reuse its response.
+            credentials: 'same-origin',
             signal: cdn.signal,
           })
           if (!publicMenu.ok) throw new Error('Snapshot unavailable')
