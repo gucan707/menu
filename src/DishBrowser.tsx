@@ -19,6 +19,8 @@ import { Sheet, type Dish, type GuestData, type Catalog } from './shared'
 import { useSkin } from './Skin'
 
 const padNumber = (n: number) => String(n).padStart(2, '0')
+// Virtual categories use negative IDs. -1 is reserved for uncategorized dishes.
+const recommended = { id: -2, name: '主厨推荐' }
 
 function ingredients(dish: Dish) {
   return dish.ingredients
@@ -287,6 +289,7 @@ function CategoryLinks({
       <button
         type="button"
         key={c.id}
+        className={c.id === recommended.id ? 'recommended-tab' : undefined}
         aria-pressed={c.id === active}
         disabled={!grid && index > 0 && !count}
         onClick={() => jump(c.id)}
@@ -317,6 +320,7 @@ function CategoryLinks({
   return (
     <div className="category-track">
       {all}
+      {link(recommended, 1)}
       {categories}
     </div>
   )
@@ -388,9 +392,17 @@ export function DishBrowser({
       groups.push({ id: -1, name: '其他', items: ungrouped })
     return { featured, groups }
   }, [categories, dishes, alt, facet, orderCounts, q])
-  const sections = groups.filter(
-    (g) => g.items.length && (skin !== 'pop' || !cat || g.id === cat),
-  )
+  const showingRecommended = skin === 'pop' && cat === recommended.id
+  const sections = showingRecommended
+    ? [
+        {
+          ...recommended,
+          items: groups.flatMap((g) => g.items.filter((d) => d.featured)),
+        },
+      ].filter((g) => g.items.length)
+    : groups.filter(
+        (g) => g.items.length && (skin !== 'pop' || !cat || g.id === cat),
+      )
   const picks = !alt && !chef && !q && featured.length > 0
   const quickSearch = skin === 'draft' && !chef
   const searchInPanel = quickSearch || skin === 'pop'
@@ -461,7 +473,7 @@ export function DishBrowser({
           {feature && (
             <span className="plate-number">{padNumber(index + 1)}</span>
           )}
-          {skin === 'pop' && d.featured && (
+          {skin === 'pop' && d.featured && !showingRecommended && (
             <span className="special-mark">招牌</span>
           )}
           {count > 0 && (
